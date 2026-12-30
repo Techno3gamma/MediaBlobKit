@@ -153,7 +153,7 @@ export const MediaManager: React.FC = () => {
 
       const queryParam = isImage && selectedVariantNames ? `?variants=${encodeURIComponent(selectedVariantNames)}` : ''
 
-      await api.post(`${endpoint}${queryParam}`, formData, {
+      const { data } = await api.post<{ duplicate: boolean; message?: string }>(`${endpoint}${queryParam}`, formData, {
         headers: {
           'x-project-id': activeProject.id,
           'Content-Type': 'multipart/form-data',
@@ -167,8 +167,10 @@ export const MediaManager: React.FC = () => {
       })
 
       toast({
-        title: 'Asset Uploaded',
-        description: `"${selectedFile.name}" stored in bucket "${activeProject.name}".`,
+        title: data.duplicate ? 'Asset Already Exists' : 'Asset Uploaded',
+        description: data.duplicate
+          ? data.message ?? 'Reused the existing asset without processing it again.'
+          : `"${selectedFile.name}" stored in bucket "${activeProject.name}".`,
         variant: 'success',
       })
 

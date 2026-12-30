@@ -72,9 +72,11 @@
 
 1. **Single Image Packaging**: Node builds `frontend/dist`, Cargo Chef + Rust compile the `media-blob-kit` release binary, and the `debian:bookworm-slim` runtime stage keeps only `/usr/local/bin/media-blob-kit` and `/app/public`.
 2. **Upload Request**: Clients or the dashboard upload files (`/api/upload/file` or `/api/upload/image`) using `x-api-key` or a Bearer JWT.
-3. **Immediate Storage**: The original file is written to AWS S3, MinIO, or Oracle Object Storage, a file record is saved in PostgreSQL, and a job is queued in `jobs`.
+3. **Immediate Storage**: For new uploads, the original file is written to AWS S3, MinIO, or Oracle Object Storage, a file record is saved in PostgreSQL, and a job is queued when image variants are needed.
 4. **Worker Processing**: Background workers claim jobs via `FOR UPDATE SKIP LOCKED`, process image variants in parallel (`tokio::task::spawn_blocking`), upload variants to S3, and update `variants_json`.
 5. **File Retrieval**: Clients query `GET /api/files` for metadata and variant URLs, or call `GET /api/files/{id}/content?variant=thumb` for a 307 redirect to an S3 presigned URL.
+
+Both upload endpoints return HTTP 200 with `duplicate: true`, a `message`, and the existing ID and URLs when the file bytes match a stored hash in the same project. Renaming the file makes no difference. This skips storage writes, quota charges, and new processing jobs. Image uploads return the stored variants even if the request specifies different ones. Previously queued variants may still be processing. If `keep_original` is false, the original URL may point to a deleted object. Reuse does not restore it. New uploads return `duplicate: false` and omit `message`.
 
 ## Repository Layout
 
