@@ -13,7 +13,7 @@
 ## Key Features
 
 ### Backend (`backend/`)
-* **Dashboard-Managed Storage Buckets**: Register and verify AWS S3, MinIO, Oracle Object Storage, and S3-compatible buckets in **Settings → Storage Buckets**. Credentials are encrypted at rest with AES-256-GCM (`STORAGE_ENCRYPTION_KEY`) and custom endpoints are validated against `APPROVED_STORAGE_ENDPOINTS` (blocking metadata services and unapproved redirects).
+* **Dashboard-Managed Storage Buckets**: Register and verify AWS S3, MinIO, Oracle Object Storage, and S3-compatible buckets in **Settings → Storage Buckets**. Credentials are encrypted at rest with AES-256-GCM (`STORAGE_ENCRYPTION_KEY`) and custom endpoints block cloud metadata services and unapproved redirects.
 * **Explicit Scoped API Keys**: Keys require explicit `read`, `write`, `delete`, and `create_variants` booleans, plus optional dynamic variant limits (`max_width`, `max_height`, `max_variants_per_image`, `max_daily_transforms`, `allowed_formats`).
 * **Managed Media Delivery**: Serve stable media URLs (`GET/HEAD /m/{file_id}` and `/m/{file_id}/{variant_name}`) with HTTP `Range`, `ETag`, `If-None-Match`, active-content isolation, and `public`, `signed` (`POST /api/files/{id}/signed-url`), or `authenticated` policies.
 * **Dynamic Image Variants**: Request project presets (`?variants=thumb,card`), inline `custom_variants` during `POST /api/upload/image`, or additive variants on existing images via `POST /api/files/{id}/variants`.
@@ -69,7 +69,6 @@ PORT=3000
 DATABASE_URL=postgres://postgres:password@localhost:5432/mediablobkit
 JWT_SECRET=super_secret_jwt_key_at_least_32_chars_long
 STORAGE_ENCRYPTION_KEY=replace_with_32_byte_hex_or_strong_secret
-APPROVED_STORAGE_ENDPOINTS=https://*.amazonaws.com,http://minio:9000
 # SIGNING_SECRET=optional_separate_hmac_secret
 # PUBLIC_BASE_URL=https://media.example.org
 WORKER_CONCURRENCY=1
@@ -86,7 +85,7 @@ ALLOWED_ORIGINS=https://client.example.org
 ### Recommended Deployment Order
 1. **Maintenance Window**: Stop all older worker replicas and API instances so older workers cannot write legacy `variants_json` maps or mutate objects during the schema transition.
 2. **Database Backup**: Take a full PostgreSQL backup (`pg_dump`) before running migrations.
-3. **Configure Secrets**: Set `STORAGE_ENCRYPTION_KEY` in the deployment environment (outside PostgreSQL). Keep `APPROVED_STORAGE_ENDPOINTS` configured for any MinIO or custom S3 endpoints.
+3. **Configure Secrets**: Set `STORAGE_ENCRYPTION_KEY` in the deployment environment (outside PostgreSQL).
 4. **Temporary Legacy Import Inputs**: If upgrading an existing database with projects that have no `bucket_id`, keep the legacy environment variables (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET_NAME`, `S3_PROVIDER`, `S3_ENDPOINT`) set for the first boot of the upgraded release.
    * On startup, MediaBlobKit acquires a PostgreSQL advisory lock (idempotent across replicas), imports those credentials into **Default Storage**, binds all unassigned projects to it, and starts background reconciliation tasks for each existing project.
    * If legacy credentials are unavailable in env vars, unassigned projects remain paused until an administrator registers a bucket in **Settings → Storage Buckets** and maps them via `POST /api/buckets/map-legacy`.

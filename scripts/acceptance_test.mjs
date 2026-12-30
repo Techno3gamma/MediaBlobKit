@@ -330,7 +330,6 @@ async function run() {
     DATABASE_URL: dbUrl,
     JWT_SECRET: 'acceptance_jwt_secret_key_must_be_long_32chars',
     STORAGE_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-    APPROVED_STORAGE_ENDPOINTS: `http://127.0.0.1:${s3Port1},http://127.0.0.1:${s3Port2}`,
     STATIC_DIR,
     WORKER_CONCURRENCY: '2',
     RUST_LOG: 'info',

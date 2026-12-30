@@ -48,7 +48,6 @@ pub struct Config {
     pub jwt_secret: String,
     pub signing_secret: String,
     pub storage_encryption_key: Option<String>,
-    pub approved_storage_endpoints: Vec<String>,
     pub public_base_url: Option<String>,
     pub legacy_s3: Option<LegacyS3Config>,
     pub worker_concurrency: usize,
@@ -81,13 +80,6 @@ impl Config {
             .unwrap_or_else(|| format!("mbk-media-signing:{}", jwt_secret));
         let storage_encryption_key =
             non_empty_env("STORAGE_ENCRYPTION_KEY").or_else(|| non_empty_env("MBK_ENCRYPTION_KEY"));
-
-        let approved_storage_endpoints = env::var("APPROVED_STORAGE_ENDPOINTS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
 
         let public_base_url = non_empty_env("PUBLIC_BASE_URL").map(|u| u.trim_end_matches('/').to_string());
 
@@ -132,7 +124,6 @@ impl Config {
             jwt_secret,
             signing_secret,
             storage_encryption_key,
-            approved_storage_endpoints,
             public_base_url,
             legacy_s3,
             worker_concurrency: env::var("WORKER_CONCURRENCY")
