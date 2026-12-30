@@ -1,16 +1,14 @@
 // Copyright (C) 2025-2026 Techno3gamma. Licensed under GNU AGPLv3.
 
-mod entities;
-mod routes;
-mod middleware;
 pub mod config;
+mod entities;
 mod error;
-mod pagination;
-pub mod services;
+mod middleware;
 pub mod models;
+mod pagination;
+mod routes;
+pub mod services;
 pub mod utils;
-
-
 
 use argon2::{
     password_hash::{rand_core::OsRng, PasswordHasher, SaltString},
@@ -46,8 +44,7 @@ enum Commands {
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
-    
-    // Initialize structured tracing logger
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -55,9 +52,8 @@ async fn main() {
         )
         .init();
 
-    // Initialize config
     let config = config::get_config();
-    
+
     let db = Database::connect(&config.database_url)
         .await
         .expect("Failed to connect to database");
@@ -70,7 +66,9 @@ async fn main() {
             println!("Migrations applied successfully");
         }
         Some(Commands::Reset) => {
-            Migrator::refresh(&db).await.expect("Migration refresh failed");
+            Migrator::refresh(&db)
+                .await
+                .expect("Migration refresh failed");
             println!("Database reset successfully");
         }
         Some(Commands::CreateSuperuser { username }) => {
@@ -97,7 +95,6 @@ async fn main() {
             }
         }
         None => {
-            // Auto-run pending database migrations on startup if enabled
             if config.auto_migrate {
                 tracing::info!("Checking and running pending database migrations...");
                 if let Err(e) = Migrator::up(&db, None).await {
@@ -108,26 +105,6 @@ async fn main() {
             } else {
                 tracing::info!("Auto-migration disabled via AUTO_MIGRATE=false");
             }
-
-            let broadcaster = services::broadcaster::Broadcaster::new(500);
-
-            // build our application using the routes module
-            let cors_layer = if config.allowed_origins.is_empty() {
-                tower_http::cors::CorsLayer::permissive()
-            } else {
-                let origins: Vec<axum::http::HeaderValue> = config
-                    .allowed_origins
-                    .iter()
-                    .filter_map(|o| o.parse().ok())
-                    .collect();
-                tower_http::cors::CorsLayer::new()
-                    .allow_origin(origins)
-                    .allow_methods(tower_http::cors::Any)
-                    .allow_headers(tower_http::cors::Any)
-            };
-
-            let app = create_routes(db.clone(), broadcaster.clone())
-                .layer(cors_layer);
 
             // Auto-create superuser if configured
             if let (Some(username), Some(password)) = (&config.su_username, &config.su_password) {
@@ -163,12 +140,72 @@ async fn main() {
                 }
             }
 
+            // One-time idempotent legacy S3 import & binding before enabling bucket-dependent workers
+            match services::s3::import_legacy_bucket_if_needed(&db).await {
+                Ok(services::s3::LegacyImportOutcome::NothingToImport) => {
+                    tracing::info!("No unassigned legacy projects found");
+                }
+                Ok(services::s3::LegacyImportOutcome::ImportedOrBound {
+                    bucket_id,
+                    bound_projects,
+                }) => {
+                    tracing::info!(
+                        bucket_id = %bucket_id,
+                        bound_projects,
+                        "Legacy storage imported and bound to projects"
+                    );
+                }
+                Ok(services::s3::LegacyImportOutcome::AwaitingManualMapping {
+                    unassigned_projects,
+                }) => {
+                    tracing::warn!(
+                        unassigned_projects,
+                        "Unassigned legacy projects detected without legacy S3 env vars; waiting for administrator mapping"
+                    );
+                }
+                Err(e) => {
+                    tracing::error!("Legacy storage import error: {}", e);
+                }
+            }
+
+            let broadcaster = services::broadcaster::Broadcaster::new(500);
+
+            let cors_layer = if config.allowed_origins.is_empty() {
+                tower_http::cors::CorsLayer::permissive()
+            } else {
+                let origins: Vec<axum::http::HeaderValue> = config
+                    .allowed_origins
+                    .iter()
+                    .filter_map(|o| o.parse().ok())
+                    .collect();
+                tower_http::cors::CorsLayer::new()
+                    .allow_origin(origins)
+                    .allow_methods(tower_http::cors::Any)
+                    .allow_headers(tower_http::cors::Any)
+            };
+
+            let app = create_routes(db.clone(), broadcaster.clone()).layer(cors_layer);
+
             // Spawn background worker
             let worker_db = db.clone();
             let worker_broadcaster = broadcaster.clone();
             tokio::spawn(async move {
                 let worker = services::worker::Worker::new(worker_db, worker_broadcaster).await;
                 worker.run().await;
+            });
+
+            // Spawn background storage reconciler
+            let recon_db = db.clone();
+            tokio::spawn(async move {
+                let reconciler = services::reconciler::ReconcilerService::new(recon_db);
+                reconciler.run().await;
+            });
+
+            // Spawn background bucket migration runner
+            let mig_db = db.clone();
+            tokio::spawn(async move {
+                let runner = services::migrator::MigrationRunner::new(mig_db);
+                runner.run().await;
             });
 
             // Spawn cleanup scheduler
@@ -178,7 +215,6 @@ async fn main() {
                 cleanup.run_scheduler().await;
             });
 
-            // run our app listening on configured host and port
             let addr = format!("{}:{}", config.host, config.port);
             let listener = tokio::net::TcpListener::bind(&addr)
                 .await
@@ -217,4 +253,3 @@ async fn shutdown_signal() {
 
     tracing::info!("Shutdown signal received, starting graceful shutdown...");
 }
-

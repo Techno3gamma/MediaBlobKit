@@ -11,6 +11,13 @@ pub struct Model {
     pub name: String,
     #[sea_orm(unique)]
     pub key_hash: String,
+    pub perm_read: bool,
+    pub perm_write: bool,
+    pub perm_delete: bool,
+    pub perm_create_variants: bool,
+    pub variant_limits: Option<Json>,
+    pub daily_transforms_used: i32,
+    pub daily_transforms_date: Option<String>,
     pub created_at: DateTime,
     pub expires_at: Option<DateTime>,
     pub is_active: bool,

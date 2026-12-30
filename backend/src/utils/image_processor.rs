@@ -41,7 +41,20 @@ pub fn variant_extension(format: Option<&str>, data: &[u8]) -> Result<&'static s
     output_format(format, data).map(format_extension)
 }
 
+pub struct ProcessedImageMeta {
+    pub data: Vec<u8>,
+    pub mime_type: String,
+    pub extension: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub fn process_image(data: &[u8], config: &VariantConfig) -> Result<(Vec<u8>, String, &'static str), AppError> {
+    let meta = process_image_with_meta(data, config)?;
+    Ok((meta.data, meta.mime_type, meta.extension))
+}
+
+pub fn process_image_with_meta(data: &[u8], config: &VariantConfig) -> Result<ProcessedImageMeta, AppError> {
     // 1. Load image with strict memory and dimension limits to prevent OOM attacks
     let mut reader = ImageReader::new(Cursor::new(data));
     reader = reader.with_guessed_format()
@@ -55,6 +68,10 @@ pub fn process_image(data: &[u8], config: &VariantConfig) -> Result<(Vec<u8>, St
 
     let mut img = reader.decode()
         .map_err(|e| AppError::InternalServerError(format!("Failed to decode image safely: {}", e)))?;
+
+    if (img.width() as u64) * (img.height() as u64) > crate::models::settings::APP_MAX_DECODED_PIXELS {
+        return Err(AppError::BadRequest("Source image pixel count exceeds limit".to_string()));
+    }
 
     // 2. Optimized Filter & Resizing
     // Use Triangle/Nearest for very small thumbnails, Lanczos3 for high quality previews
@@ -113,7 +130,16 @@ pub fn process_image(data: &[u8], config: &VariantConfig) -> Result<(Vec<u8>, St
         }
     }
 
-    Ok((buffer.into_inner(), output_format.to_mime_type().to_string(), format_extension(output_format)))
+    let final_width = img.width();
+    let final_height = img.height();
+
+    Ok(ProcessedImageMeta {
+        data: buffer.into_inner(),
+        mime_type: output_format.to_mime_type().to_string(),
+        extension: format_extension(output_format),
+        width: final_width,
+        height: final_height,
+    })
 }
 
 #[cfg(test)]

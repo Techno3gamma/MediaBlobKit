@@ -10,6 +10,10 @@ mod m20260912_000007_add_quota_to_projects;
 mod m20260912_000008_add_content_hash_to_files;
 mod m20260912_000009_add_retry_fields_to_jobs;
 mod m20260912_000010_add_transforms_total;
+mod m20261230_000011_add_api_key_permissions;
+mod m20261230_000012_add_storage_buckets;
+mod m20261230_000013_add_file_variants_and_reconciliation;
+mod m20261230_000014_add_project_migrations;
 
 pub struct Migrator;
 
@@ -27,6 +31,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20260912_000008_add_content_hash_to_files::Migration),
             Box::new(m20260912_000009_add_retry_fields_to_jobs::Migration),
             Box::new(m20260912_000010_add_transforms_total::Migration),
+            Box::new(m20261230_000011_add_api_key_permissions::Migration),
+            Box::new(m20261230_000012_add_storage_buckets::Migration),
+            Box::new(m20261230_000013_add_file_variants_and_reconciliation::Migration),
+            Box::new(m20261230_000014_add_project_migrations::Migration),
         ]
     }
 }

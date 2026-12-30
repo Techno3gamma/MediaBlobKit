@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::entities::job::{self, Entity as Job};
 use crate::entities::{file, project, user::Role};
 use crate::error::AppError;
-use crate::middleware::api_key::ProjectContext;
+use crate::middleware::api_key::{require_project_permission, KeyPermission, ProjectContext};
 use crate::middleware::auth::AuthUser;
 use crate::pagination::Pagination;
 use uuid::Uuid;
@@ -70,6 +70,7 @@ pub async fn list_jobs(
     axum::Extension(project): axum::Extension<ProjectContext>,
     Query(filter): Query<JobFilter>,
 ) -> Result<Json<std::collections::HashMap<String, PaginatedProjectJobsResponse>>, AppError> {
+    require_project_permission(&project, KeyPermission::Read)?;
     let page = filter.pagination.page.unwrap_or(1).max(1);
     let limit = filter.pagination.limit.unwrap_or(10).max(1);
 

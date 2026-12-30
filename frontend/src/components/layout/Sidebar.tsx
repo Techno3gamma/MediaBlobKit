@@ -1,6 +1,6 @@
 import React from 'react'
 import { NavLink, Link } from 'react-router-dom'
-import { FolderKanban, Images, Activity, Users, LogOut, Layers, X } from 'lucide-react'
+import { FolderKanban, Images, Activity, Users, Settings, LogOut, Layers, X } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/context/ToastContext'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { to: '/projects', label: 'Projects', icon: FolderKanban, badge: null },
     { to: '/media', label: 'Media Gallery', icon: Images, badge: null },
     { to: '/jobs', label: 'Live Job Monitor', icon: Activity, badge: 'Live' },
+    { to: '/settings', label: 'Settings', icon: Settings, badge: null },
   ]
 
   const role = (user?.role || '').toLowerCase()

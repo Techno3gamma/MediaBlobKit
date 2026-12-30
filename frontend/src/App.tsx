@@ -10,6 +10,7 @@ import { Projects } from '@/pages/Projects'
 import { MediaManager } from '@/pages/MediaManager'
 import { JobMonitor } from '@/pages/JobMonitor'
 import { UsersPage } from '@/pages/Users'
+import { SettingsPage } from '@/pages/Settings'
 
 const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isOpenMobile, setIsOpenMobile] = useState(false)
@@ -145,6 +146,22 @@ export function App() {
                 element={
                   <ProtectedRoute allowedRoles={['su', 'admin']}>
                     <UsersPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  <ProtectedRoute>
+                    <SettingsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/settings/buckets"
+                element={
+                  <ProtectedRoute>
+                    <SettingsPage />
                   </ProtectedRoute>
                 }
               />

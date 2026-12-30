@@ -1,52 +1,58 @@
-use std::time::Duration;
-use std::sync::Arc;
-use tokio::sync::{Semaphore, OwnedSemaphorePermit};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, 
-    QueryOrder, QuerySelect, Set, TransactionTrait
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    Set, Statement, TransactionTrait,
 };
-use sea_orm::sea_query::{LockType, LockBehavior, Expr};
-use tokio::time::sleep;
-use crate::entities::{job, file, project};
-use crate::services::s3::S3Service;
-use crate::utils::{image_processor, sanitize_bucket_name};
-use crate::models::settings::VariantConfig;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::sleep;
 use uuid::Uuid;
 
-use crate::services::broadcaster::Broadcaster;
+use crate::entities::{file, file_variant, job, project};
+use crate::models::settings::{ProjectSettings, VariantConfig};
 use crate::routes::jobs::JobResponse;
+use crate::services::broadcaster::Broadcaster;
+use crate::services::s3::bucket_resolver;
+use crate::services::storage_accounting::{
+    adjust_storage_used, commit_storage_reservation, release_storage_reservation, reserve_storage,
+};
+use crate::utils::image_processor;
 
 #[derive(Clone)]
 pub struct Worker {
     db: DatabaseConnection,
-    s3: S3Service,
     semaphore: Arc<Semaphore>,
     broadcaster: Broadcaster,
 }
 
 impl Worker {
     pub async fn new(db: DatabaseConnection, broadcaster: Broadcaster) -> Self {
-        let s3 = S3Service::new().await;
         let config = crate::config::get_config();
         let semaphore = Arc::new(Semaphore::new(config.worker_concurrency));
-        Self { db, s3, semaphore, broadcaster }
+        Self {
+            db,
+            semaphore,
+            broadcaster,
+        }
     }
 
     pub async fn run(&self) {
-        println!("Worker started with concurrency: {}", crate::config::get_config().worker_concurrency);
-        
-        // Recover any jobs stuck in 'processing' state from previous runs
+        tracing::info!(
+            concurrency = crate::config::get_config().worker_concurrency,
+            "Worker started"
+        );
+
         if let Err(e) = self.recover_stuck_jobs().await {
-            eprintln!("Failed to recover stuck jobs: {}", e);
+            tracing::error!("Failed to recover stuck jobs: {}", e);
         }
 
         loop {
-            // Acquire permit before looking for work
             let permit = match self.semaphore.clone().acquire_owned().await {
                 Ok(p) => p,
                 Err(e) => {
-                    eprintln!("Semaphore error: {}", e);
+                    tracing::error!("Semaphore error: {}", e);
                     break;
                 }
             };
@@ -59,12 +65,11 @@ impl Worker {
                     });
                 }
                 Ok(None) => {
-                    // No jobs found, drop permit and sleep
                     drop(permit);
-                    sleep(Duration::from_secs(5)).await;
+                    sleep(Duration::from_secs(2)).await;
                 }
                 Err(e) => {
-                    eprintln!("Worker error: {}", e);
+                    tracing::error!("Worker error: {}", e);
                     drop(permit);
                     sleep(Duration::from_secs(5)).await;
                 }
@@ -79,86 +84,118 @@ impl Worker {
             .exec(&self.db)
             .await
             .map_err(|e| e.to_string())?;
-
         Ok(())
     }
 
     async fn claim_next_job(&self) -> Result<Option<job::Model>, String> {
-        // Start transaction
         let txn = self.db.begin().await.map_err(|e| e.to_string())?;
-
-        // 1. Find pending job with lock and respect backoff (updated_at <= now)
         let now = chrono::Utc::now().naive_utc();
-        let job_opt = job::Entity::find()
-            .filter(job::Column::Status.eq("pending"))
-            .filter(job::Column::UpdatedAt.lte(now))
-            .order_by_asc(job::Column::CreatedAt)
-            .limit(1)
-            .lock_with_behavior(LockType::Update, LockBehavior::SkipLocked)
-            .one(&txn)
+
+        // Only claim jobs whose project has a mapped bucket and NO active storage migration
+        let row = txn
+            .query_one(Statement::from_sql_and_values(
+                txn.get_database_backend(),
+                "SELECT j.id
+                 FROM jobs j
+                 INNER JOIN files f ON f.id = j.file_id
+                 INNER JOIN projects p ON p.id = f.project_id
+                 WHERE j.status = 'pending'
+                   AND j.updated_at <= $1
+                   AND p.bucket_id IS NOT NULL
+                   AND p.deleted_at IS NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM project_migrations pm
+                       WHERE pm.project_id = p.id
+                         AND pm.status IN ('preparing', 'paused_copying', 'verifying', 'failed')
+                   )
+                 ORDER BY j.created_at ASC
+                 LIMIT 1
+                 FOR UPDATE OF j SKIP LOCKED",
+                [now.into()],
+            ))
             .await
             .map_err(|e| e.to_string())?;
 
-        let job_model = match job_opt {
-            Some(j) => j,
-            None => return Ok(None), // No jobs
+        let Some(r) = row else {
+            return Ok(None);
         };
+        let job_id: Uuid = r.try_get("", "id").map_err(|e| e.to_string())?;
 
-        println!("Worker picked up job {}", job_model.id);
+        let job_model = job::Entity::find_by_id(job_id)
+            .one(&txn)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Claimed job disappeared".to_string())?;
 
-        // Update job status to processing
         let mut job_active: job::ActiveModel = job_model.clone().into();
         job_active.status = Set("processing".to_string());
-        job_active.updated_at = Set(chrono::Utc::now().naive_utc());
-        let job_model = job_active.update(&txn).await.map_err(|e| e.to_string())?;
-
-        // Commit transaction to release lock and save 'processing' state
+        job_active.updated_at = Set(now);
+        let updated = job_active.update(&txn).await.map_err(|e| e.to_string())?;
         txn.commit().await.map_err(|e| e.to_string())?;
 
-        // Broadcast processing status
-        self.broadcaster.send(JobResponse::from(job_model.clone()));
-
-        Ok(Some(job_model))
+        self.broadcaster.send(JobResponse::from(updated.clone()));
+        Ok(Some(updated))
     }
 
     async fn perform_job(&self, job_model: job::Model, _permit: OwnedSemaphorePermit) {
-        let job_start_time = std::time::Instant::now();
-        
+        let start = std::time::Instant::now();
         match self.handle_job(&job_model).await {
             Ok(_) => {
-                let duration = job_start_time.elapsed();
-                println!("Job {} completed successfully took {:.2?}", job_model.id, duration);
+                tracing::info!(
+                    job_id = %job_model.id,
+                    elapsed_ms = start.elapsed().as_millis(),
+                    "Job completed"
+                );
                 let mut job_active: job::ActiveModel = job_model.into();
                 job_active.status = Set("completed".to_string());
                 job_active.updated_at = Set(chrono::Utc::now().naive_utc());
                 if let Ok(updated) = job_active.update(&self.db).await {
                     self.broadcaster.send(JobResponse::from(updated));
                 }
-            },
+            }
             Err(e) => {
-                eprintln!("Job {} failed: {}", job_model.id, e);
+                tracing::warn!(job_id = %job_model.id, error = %e, "Job failed");
                 let payload = job_model.payload.clone();
                 let current_attempts = job_model.attempt_count + 1;
-                
+                let max_retries = job_model.max_retries;
+                let file_id = job_model.file_id;
+
                 let mut job_active: job::ActiveModel = job_model.into();
                 job_active.attempt_count = Set(current_attempts);
 
-                if current_attempts < job_active.max_retries.as_ref().clone() {
-                    // Retry with exponential backoff: 30s * attempt_count
+                if current_attempts < max_retries {
                     let backoff_secs = 30 * current_attempts as i64;
-                    let next_try = chrono::Utc::now().naive_utc() + chrono::Duration::seconds(backoff_secs);
-                    println!("Job {} will retry (attempt {}/{}) after {}s", job_active.id.as_ref(), current_attempts, job_active.max_retries.as_ref(), backoff_secs);
-                    
+                    let next_try =
+                        chrono::Utc::now().naive_utc() + chrono::Duration::seconds(backoff_secs);
                     job_active.status = Set("pending".to_string());
                     job_active.updated_at = Set(next_try);
                 } else {
-                    println!("Job {} permanently failed (reached max retries)", job_active.id.as_ref());
                     job_active.status = Set("failed".to_string());
                     job_active.payload = Set(serde_json::json!({
                         "error": e,
                         "original_payload": payload
                     }));
                     job_active.updated_at = Set(chrono::Utc::now().naive_utc());
+
+                    // Mark pending targeted variants as failed
+                    if let Some(v_map) = payload.get("variants").and_then(|v| v.as_object()) {
+                        let names: Vec<String> = v_map.keys().cloned().collect();
+                        if !names.is_empty() {
+                            let _ = file_variant::Entity::update_many()
+                                .col_expr(file_variant::Column::Status, Expr::value("failed"))
+                                .filter(file_variant::Column::FileId.eq(file_id))
+                                .filter(file_variant::Column::Name.is_in(names))
+                                .filter(file_variant::Column::Status.eq("pending"))
+                                .exec(&self.db)
+                                .await;
+                        }
+                    }
+                    let _ = file::Entity::update_many()
+                        .col_expr(file::Column::Status, Expr::value("error"))
+                        .filter(file::Column::Id.eq(file_id))
+                        .filter(file::Column::Status.eq("processing"))
+                        .exec(&self.db)
+                        .await;
                 }
 
                 if let Ok(updated) = job_active.update(&self.db).await {
@@ -175,18 +212,22 @@ impl Worker {
             match job_type {
                 "sync_project_variants" => self.handle_sync_project_variants(job).await,
                 "sync_file_variants" => self.handle_sync_file_variants(job).await,
+                "generate_variants" => self.handle_additive_variants(job).await,
                 _ => Err(format!("Unknown job type: {}", job_type)),
             }
         } else if payload.contains_key("variants") {
-             self.handle_process_image(job).await
+            self.handle_additive_variants(job).await
         } else {
-             Err("Unknown job payload structure".to_string())
+            Err("Unknown job payload structure".to_string())
         }
     }
 
     async fn handle_sync_project_variants(&self, job: &job::Model) -> Result<(), String> {
         let payload = job.payload.as_object().unwrap();
-        let project_id_str = payload.get("project_id").and_then(|v| v.as_str()).ok_or("Missing project_id")?;
+        let project_id_str = payload
+            .get("project_id")
+            .and_then(|v| v.as_str())
+            .ok_or("Missing project_id")?;
         let project_id = Uuid::parse_str(project_id_str).map_err(|e| e.to_string())?;
 
         let project = project::Entity::find_by_id(project_id)
@@ -195,17 +236,23 @@ impl Worker {
             .map_err(|e| e.to_string())?
             .ok_or("Project not found")?;
 
-        let settings = project.settings.as_object().ok_or("Invalid project settings")?;
-        let variants_json = settings.get("variants").cloned().unwrap_or(serde_json::json!({}));
-        
+        let settings = project
+            .settings
+            .as_object()
+            .ok_or("Invalid project settings")?;
+        let variants_json = settings
+            .get("variants")
+            .cloned()
+            .unwrap_or(serde_json::json!({}));
+
         let files = file::Entity::find()
             .filter(file::Column::ProjectId.eq(project_id))
-            .filter(file::Column::MimeType.contains("image"))
+            .filter(file::Column::MimeType.starts_with("image/"))
+            .filter(file::Column::MimeType.ne("image/svg+xml"))
+            .filter(file::Column::OriginalStatus.eq("present"))
             .all(&self.db)
             .await
             .map_err(|e| e.to_string())?;
-
-        println!("SyncProjectVariants: Found {} images for project {}", files.len(), project.name);
 
         for f in files {
             let job_payload = serde_json::json!({
@@ -224,7 +271,6 @@ impl Worker {
                 created_at: Set(chrono::Utc::now().naive_utc()),
                 updated_at: Set(chrono::Utc::now().naive_utc()),
             };
-
             job.insert(&self.db).await.map_err(|e| e.to_string())?;
         }
 
@@ -233,134 +279,272 @@ impl Worker {
 
     async fn handle_sync_file_variants(&self, job: &job::Model) -> Result<(), String> {
         let payload = job.payload.as_object().unwrap();
-        let variants_config_json = payload.get("variants_config").ok_or("Missing variants_config")?;
-        let target_variants: HashMap<String, VariantConfig> = serde_json::from_value(variants_config_json.clone())
-            .map_err(|e| e.to_string())?;
+        let variants_config_json = payload
+            .get("variants_config")
+            .or_else(|| payload.get("variants"))
+            .ok_or("Missing variants_config")?;
+        let target_variants: HashMap<String, VariantConfig> =
+            serde_json::from_value(variants_config_json.clone()).map_err(|e| e.to_string())?;
 
-        let file = file::Entity::find_by_id(job.file_id)
-            .one(&self.db)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("File not found")?;
-        
-        self.process_image_logic(&file, target_variants).await
-    }
-
-    async fn handle_process_image(&self, job: &job::Model) -> Result<(), String> {
-         let payload = job.payload.as_object().ok_or("Invalid payload")?;
-         let variants_json = payload.get("variants").ok_or("No variants in payload")?;
-         let variants: HashMap<String, VariantConfig> = serde_json::from_value(variants_json.clone())
-             .map_err(|e| e.to_string())?;
-         
-         let file = file::Entity::find_by_id(job.file_id)
+        let f = file::Entity::find_by_id(job.file_id)
             .one(&self.db)
             .await
             .map_err(|e| e.to_string())?
             .ok_or("File not found")?;
 
-         self.process_image_logic(&file, variants).await
+        let sources: HashMap<String, String> = target_variants
+            .keys()
+            .map(|k| (k.clone(), "preset".to_string()))
+            .collect();
+
+        self.process_variants_for_file(&f, target_variants, &sources, true)
+            .await
     }
 
-    async fn process_image_logic(&self, file: &file::Model, variants: HashMap<String, VariantConfig>) -> Result<(), String> {
-        let project = project::Entity::find_by_id(file.project_id)
-            .one(&self.db)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Project not found")?;
+    async fn handle_additive_variants(&self, job: &job::Model) -> Result<(), String> {
+        let payload = job.payload.as_object().ok_or("Invalid payload")?;
+        let variants_json = payload.get("variants").ok_or("No variants in payload")?;
+        let variants: HashMap<String, VariantConfig> =
+            serde_json::from_value(variants_json.clone()).map_err(|e| e.to_string())?;
 
-        let settings: crate::models::settings::ProjectSettings = serde_json::from_value(project.settings.clone())
+        let default_source = payload
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("preset")
+            .to_string();
+
+        let mut sources: HashMap<String, String> = payload
+            .get("sources")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
-
-        // Download original file
-        let original_data = self.s3.get_object(&file.s3_key).await.map_err(|e| e.to_string())?;
-
-        // Keep track of old variant URLs to clean up stale ones
-        let old_variants = file.variants_json.as_object().cloned().unwrap_or_default();
-
-        let mut successful_variants = serde_json::Map::new();
-        let mut total_variant_bytes: i64 = 0;
-
-        // Process each target variant
-        for (variant_name, config) in &variants {
-            println!("Processing variant: {}", variant_name);
-            
-            let original_data_clone = original_data.clone();
-            let config_clone = config.clone();
-
-            let (processed_data, mime_type, ext) = tokio::task::spawn_blocking(move || {
-                image_processor::process_image(&original_data_clone, &config_clone)
-            }).await
-              .map_err(|e| format!("Task join error: {}", e))?
-              .map_err(|e| e.to_string())?;
-
-            let s3_key = format!("{}-{}/images/{}/{}.{}", 
-                sanitize_bucket_name(&project.name), 
-                project.id, 
-                variant_name, 
-                file.id, 
-                ext
-            );
-
-            total_variant_bytes += processed_data.len() as i64;
-            self.s3.put_object(&s3_key, processed_data, &mime_type).await.map_err(|e| e.to_string())?;
-            
-            let variant_url = crate::utils::build_s3_url(&s3_key);
-            successful_variants.insert(variant_name.clone(), serde_json::Value::String(variant_url));
+        for name in variants.keys() {
+            sources
+                .entry(name.clone())
+                .or_insert_with(|| default_source.clone());
         }
 
-        // Clean up stale variants that were in old variants_json but are no longer in target config
-        for (old_key, old_val) in &old_variants {
-            if !variants.contains_key(old_key) {
-                if let Some(old_url) = old_val.as_str() {
-                    let key = crate::utils::extract_s3_key(old_url);
-                    println!("Cleaning up stale variant S3 object: {}", key);
-                    let _ = self.s3.delete_object(&key).await;
+        let f = file::Entity::find_by_id(job.file_id)
+            .one(&self.db)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("File not found")?;
+
+        self.process_variants_for_file(&f, variants, &sources, false)
+            .await
+    }
+
+    /// Process target variants for a file.
+    /// When `is_preset_sync == true`, stale preset/legacy variants not in `variants` are removed,
+    /// while all `dynamic` variants are preserved intact.
+    /// When `is_preset_sync == false` (additive generation), all existing variants are preserved.
+    async fn process_variants_for_file(
+        &self,
+        file: &file::Model,
+        variants: HashMap<String, VariantConfig>,
+        sources: &HashMap<String, String>,
+        is_preset_sync: bool,
+    ) -> Result<(), String> {
+        if file.original_status != "present" {
+            return Err(format!(
+                "Cannot process variants: original status is '{}'",
+                file.original_status
+            ));
+        }
+
+        let (proj, _bucket, s3) = bucket_resolver()
+            .resolve_for_project(&self.db, file.project_id)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let settings: ProjectSettings =
+            serde_json::from_value(proj.settings.clone()).unwrap_or_default();
+
+        let original_data = s3.get_object(&file.s3_key).await.map_err(|e| e.to_string())?;
+
+        let existing_rows = file_variant::Entity::find()
+            .filter(file_variant::Column::FileId.eq(file.id))
+            .all(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let mut existing_by_name: HashMap<String, file_variant::Model> = existing_rows
+            .into_iter()
+            .map(|v| (v.name.clone(), v))
+            .collect();
+
+        let mut processed_count = 0usize;
+
+        for (variant_name, config) in &variants {
+            let norm_cfg = config.normalized();
+            let orig_clone = original_data.clone();
+            let cfg_clone = norm_cfg.clone();
+
+            let meta = tokio::task::spawn_blocking(move || {
+                image_processor::process_image_with_meta(&orig_clone, &cfg_clone)
+            })
+            .await
+            .map_err(|e| format!("Task join error: {}", e))?
+            .map_err(|e| e.to_string())?;
+
+            let new_bytes = meta.data.len() as i64;
+            let existing_opt = existing_by_name.remove(variant_name);
+            let old_bytes = existing_opt
+                .as_ref()
+                .filter(|v| v.status == "ready")
+                .and_then(|v| v.bytes)
+                .unwrap_or(0);
+
+            // Reserve only the additional storage required beyond the replaced variant
+            let reserve_delta = (new_bytes - old_bytes).max(0);
+            if reserve_delta > 0 {
+                reserve_storage(&self.db, proj.id, reserve_delta)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+
+            let variant_id = existing_opt
+                .as_ref()
+                .map(|v| v.id)
+                .unwrap_or_else(Uuid::new_v4);
+            let new_key = format!(
+                "{}/variants/{}/{}.{}",
+                proj.id, file.id, variant_id, meta.extension
+            );
+
+            if let Err(e) = s3.put_object(&new_key, meta.data, &meta.mime_type).await {
+                if reserve_delta > 0 {
+                    let _ = release_storage_reservation(&self.db, proj.id, reserve_delta).await;
+                }
+                return Err(e.to_string());
+            }
+
+            let now = chrono::Utc::now().naive_utc();
+            let cfg_val = serde_json::to_value(&norm_cfg).map_err(|e| e.to_string())?;
+            let source_str = sources
+                .get(variant_name)
+                .cloned()
+                .unwrap_or_else(|| "preset".to_string());
+
+            let old_key_to_delete = existing_opt
+                .as_ref()
+                .filter(|v| v.status == "ready" && v.object_key != new_key)
+                .map(|v| v.object_key.clone());
+
+            let txn_res: Result<(), String> = async {
+                let txn = self.db.begin().await.map_err(|e| e.to_string())?;
+                if let Some(existing) = existing_opt {
+                    let mut active: file_variant::ActiveModel = existing.into();
+                    active.object_key = Set(new_key.clone());
+                    active.bytes = Set(Some(new_bytes));
+                    active.mime_type = Set(Some(meta.mime_type.clone()));
+                    active.width = Set(Some(meta.width as i32));
+                    active.height = Set(Some(meta.height as i32));
+                    active.config_json = Set(Some(cfg_val));
+                    active.status = Set("ready".to_string());
+                    active.updated_at = Set(now);
+                    active.update(&txn).await.map_err(|e| e.to_string())?;
+                } else {
+                    let active = file_variant::ActiveModel {
+                        id: Set(variant_id),
+                        file_id: Set(file.id),
+                        name: Set(variant_name.clone()),
+                        object_key: Set(new_key.clone()),
+                        bytes: Set(Some(new_bytes)),
+                        mime_type: Set(Some(meta.mime_type.clone())),
+                        width: Set(Some(meta.width as i32)),
+                        height: Set(Some(meta.height as i32)),
+                        config_json: Set(Some(cfg_val)),
+                        source: Set(source_str),
+                        status: Set("ready".to_string()),
+                        created_at: Set(now),
+                        updated_at: Set(now),
+                    };
+                    active.insert(&txn).await.map_err(|e| e.to_string())?;
+                }
+
+                // Apply replacement delta (new_bytes - old_bytes) and release reservation
+                commit_storage_reservation(&txn, proj.id, reserve_delta, new_bytes - old_bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+
+                txn.commit().await.map_err(|e| e.to_string())?;
+                Ok(())
+            }
+            .await;
+
+            if let Err(e) = txn_res {
+                let _ = s3.delete_object(&new_key).await;
+                if reserve_delta > 0 {
+                    let _ = release_storage_reservation(&self.db, proj.id, reserve_delta).await;
+                }
+                return Err(e);
+            }
+
+            if let Some(old_key) = old_key_to_delete {
+                let _ = s3.delete_object(&old_key).await;
+            }
+
+            processed_count += 1;
+        }
+
+        // Only preset synchronization cleans up stale preset/legacy variants; dynamic variants are untouched!
+        if is_preset_sync {
+            for (_stale_name, stale_var) in existing_by_name {
+                if stale_var.source == "dynamic" {
+                    continue;
+                }
+                let mut deleted_ok = false;
+                if stale_var.status == "ready" {
+                    if s3.delete_object(&stale_var.object_key).await.is_ok() {
+                        deleted_ok = true;
+                    }
+                } else {
+                    deleted_ok = true;
+                }
+
+                if deleted_ok {
+                    let freed = if stale_var.status == "ready" {
+                        stale_var.bytes.unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    let txn = self.db.begin().await.map_err(|e| e.to_string())?;
+                    file_variant::Entity::delete_by_id(stale_var.id)
+                        .exec(&txn)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if freed > 0 {
+                        adjust_storage_used(&txn, proj.id, -freed)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                    txn.commit().await.map_err(|e| e.to_string())?;
                 }
             }
         }
 
-        // Update File status AND variants_json
-        let transform_count = successful_variants.len() as i64;
+        let now = chrono::Utc::now().naive_utc();
         let mut file_active: file::ActiveModel = file.clone().into();
         file_active.status = Set("ready".to_string());
-        file_active.variants_json = Set(serde_json::Value::Object(successful_variants));
-        file_active.updated_at = Set(chrono::Utc::now().naive_utc());
+        file_active.updated_at = Set(now);
         file_active.update(&self.db).await.map_err(|e| e.to_string())?;
 
-        // Update Project transforms_used counter AND add variant storage using SeaORM expressions
-        if transform_count > 0 || total_variant_bytes > 0 {
-            let _ = project::Entity::update_many()
-                .col_expr(
-                    project::Column::TransformsUsed,
-                    Expr::col(project::Column::TransformsUsed).add(transform_count),
-                )
-                .col_expr(
-                    project::Column::TransformsTotal,
-                    Expr::col(project::Column::TransformsTotal).add(transform_count),
-                )
-                .col_expr(
-                    project::Column::StorageUsedBytes,
-                    Expr::col(project::Column::StorageUsedBytes).add(total_variant_bytes),
-                )
-                .filter(project::Column::Id.eq(project.id))
-                .exec(&self.db)
-                .await;
-        }
-
-        // If keep_original is false and all variants processed successfully, delete original from S3
-        if !settings.keep_original && transform_count > 0 {
-            println!("keep_original=false for project '{}', deleting original: {}", project.name, file.s3_key);
-            if let Err(e) = self.s3.delete_object(&file.s3_key).await {
-                eprintln!("Failed to delete original after variant processing: {}", e);
-            } else {
-                let _ = project::Entity::update_many()
-                    .col_expr(
-                        project::Column::StorageUsedBytes,
-                        Expr::cust(format!("GREATEST(0, storage_used_bytes - {})", file.size)),
-                    )
-                    .filter(project::Column::Id.eq(project.id))
-                    .exec(&self.db)
-                    .await;
+        // Respect keep_original setting: only delete original after initial/sync preset variants succeed
+        if !settings.keep_original && processed_count > 0 && file.original_status == "present" {
+            if s3.delete_object(&file.s3_key).await.is_ok() {
+                let orig_bytes = file.original_bytes.unwrap_or(file.size);
+                let txn = self.db.begin().await.map_err(|e| e.to_string())?;
+                txn.execute(Statement::from_sql_and_values(
+                    txn.get_database_backend(),
+                    "UPDATE files SET original_status = 'deleted', original_bytes = NULL, updated_at = $1 WHERE id = $2",
+                    [chrono::Utc::now().naive_utc().into(), file.id.into()],
+                ))
+                .await
+                .map_err(|e| e.to_string())?;
+                adjust_storage_used(&txn, proj.id, -orig_bytes)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                txn.commit().await.map_err(|e| e.to_string())?;
             }
         }
 

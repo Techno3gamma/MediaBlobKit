@@ -1,4 +1,4 @@
-use sea_orm::{Database, Statement, ConnectionTrait};
+use sea_orm::{ConnectionTrait, Database, Statement};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -7,20 +7,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = Database::connect(&db_url).await?;
 
     let sql = r#"
-        WITH file_totals AS (
-            SELECT project_id, SUM(size) as total_size
-            FROM files
-            GROUP BY project_id
-        )
         UPDATE projects p
-        SET storage_used_bytes = COALESCE(ft.total_size, 0)
-        FROM file_totals ft
-        WHERE p.id = ft.project_id;
+        SET storage_used_bytes =
+            COALESCE((SELECT SUM(COALESCE(original_bytes, 0)) FROM files WHERE project_id = p.id AND original_status = 'present'), 0)
+            +
+            COALESCE((SELECT SUM(COALESCE(fv.bytes, 0)) FROM file_variants fv INNER JOIN files f ON f.id = fv.file_id WHERE f.project_id = p.id AND fv.status = 'ready'), 0);
     "#;
 
     let stmt = Statement::from_string(db.get_database_backend(), sql.to_string());
     let res = db.execute(stmt).await?;
-    println!("Updated storage quotas for {} projects based on existing originals.", res.rows_affected());
-    
+    println!(
+        "Updated storage quotas for {} projects based on verified object inventory.",
+        res.rows_affected()
+    );
+
     Ok(())
 }

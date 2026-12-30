@@ -1,4 +1,9 @@
+pub mod crypto;
+pub mod endpoint_validator;
 pub mod image_processor;
+
+use uuid::Uuid;
+use crate::entities::storage_bucket;
 
 pub fn sanitize_bucket_name(name: &str) -> String {
     name.to_lowercase()
@@ -7,37 +12,54 @@ pub fn sanitize_bucket_name(name: &str) -> String {
         .collect::<String>()
 }
 
-pub fn build_s3_url(s3_key: &str) -> String {
-    let config = crate::config::get_config();
+/// Build direct provider URL for a key given a bucket record.
+pub fn build_bucket_direct_url(bucket: &storage_bucket::Model, s3_key: &str) -> String {
     let key = s3_key.trim_start_matches('/');
-    if let Some(endpoint) = &config.s3_endpoint {
-        let endpoint = endpoint.trim_end_matches('/');
-        format!("{}/{}/{}", endpoint, config.s3_bucket_name, key)
+    if let Some(ref public_base) = bucket.public_base_url {
+        return format!("{}/{}", public_base.trim_end_matches('/'), key);
+    }
+    if let Some(ref endpoint) = bucket.endpoint {
+        let ep = endpoint.trim_end_matches('/');
+        format!("{}/{}/{}", ep, bucket.bucket_name, key)
     } else {
-        format!("https://{}.s3.{}.amazonaws.com/{}", config.s3_bucket_name, config.aws_region, key)
+        format!("https://{}.s3.{}.amazonaws.com/{}", bucket.bucket_name, bucket.region, key)
     }
 }
 
-pub fn extract_s3_key(url_or_key: &str) -> String {
-    let config = crate::config::get_config();
-    crate::services::s3::S3Service::extract_s3_key(url_or_key, &config.s3_bucket_name)
+/// Build managed media URL for a file or variant.
+pub fn build_managed_url(base_origin: Option<&str>, file_id: Uuid, variant: Option<&str>) -> String {
+    let prefix = base_origin
+        .map(|b| b.trim_end_matches('/'))
+        .or_else(|| crate::config::get_config().public_base_url.as_deref())
+        .unwrap_or("");
+    match variant {
+        Some(v) => format!("{}/m/{}/{}", prefix, file_id, v),
+        None => format!("{}/m/{}", prefix, file_id),
+    }
 }
 
-pub fn format_variants_json(variants_json: &serde_json::Value) -> serde_json::Value {
-    if let Some(obj) = variants_json.as_object() {
-        let mut formatted = serde_json::Map::new();
-        for (k, v) in obj {
-            if let Some(val_str) = v.as_str() {
-                let key = extract_s3_key(val_str);
-                formatted.insert(k.clone(), serde_json::Value::String(build_s3_url(&key)));
-            } else {
-                formatted.insert(k.clone(), v.clone());
-            }
-        }
-        serde_json::Value::Object(formatted)
-    } else {
-        serde_json::json!({})
+/// Extract HTTP base origin (scheme + host) from request headers if PUBLIC_BASE_URL is unset.
+pub fn request_base_origin(headers: &axum::http::HeaderMap) -> Option<String> {
+    if let Some(ref configured) = crate::config::get_config().public_base_url {
+        return Some(configured.clone());
     }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(axum::http::header::HOST))
+        .and_then(|h| h.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|h| h.to_str().ok())
+        .map(str::trim)
+        .filter(|s| *s == "http" || *s == "https")
+        .unwrap_or("http");
+    Some(format!("{}://{}", scheme, host))
+}
+
+pub fn extract_s3_key_for_bucket(url_or_key: &str, bucket_name: &str) -> String {
+    crate::services::s3::S3Service::extract_s3_key(url_or_key, bucket_name)
 }
 
 #[cfg(test)]
@@ -62,6 +84,19 @@ mod tests {
         assert_eq!(
             S3Service::extract_s3_key("https://minio.local/my-bucket/images/thumb.webp", bucket),
             "images/thumb.webp"
+        );
+    }
+
+    #[test]
+    fn test_build_managed_url() {
+        let id = Uuid::nil();
+        assert_eq!(
+            build_managed_url(Some("http://localhost:3000"), id, None),
+            "http://localhost:3000/m/00000000-0000-0000-0000-000000000000"
+        );
+        assert_eq!(
+            build_managed_url(Some("http://localhost:3000/"), id, Some("thumb")),
+            "http://localhost:3000/m/00000000-0000-0000-0000-000000000000/thumb"
         );
     }
 }

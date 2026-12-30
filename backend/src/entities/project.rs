@@ -8,10 +8,15 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub owner_id: Uuid,
+    pub bucket_id: Option<Uuid>,
     pub name: String,
     pub description: Option<String>,
     pub settings: Json,
+    pub url_mode: String,
+    pub access_policy: String,
+    pub policy_version: i32,
     pub storage_used_bytes: i64,
+    pub storage_reserved_bytes: i64,
     pub storage_limit_bytes: i64,
     pub transforms_used: i64,
     pub transforms_limit: i64,
@@ -30,6 +35,13 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     User,
+    #[sea_orm(
+        belongs_to = "super::storage_bucket::Entity",
+        from = "Column::BucketId",
+        to = "super::storage_bucket::Column::Id",
+        on_delete = "Restrict"
+    )]
+    StorageBucket,
     #[sea_orm(has_many = "super::api_key::Entity")]
     ApiKey,
     #[sea_orm(has_many = "super::file::Entity")]
@@ -39,6 +51,12 @@ pub enum Relation {
 impl Related<super::user::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::User.def()
+    }
+}
+
+impl Related<super::storage_bucket::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::StorageBucket.def()
     }
 }
 

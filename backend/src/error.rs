@@ -13,6 +13,7 @@ pub enum AppError {
     InternalServerError(String),
     Conflict(String),
     Forbidden(String),
+    TooManyRequests(String),
 }
 
 impl IntoResponse for AppError {
@@ -31,6 +32,7 @@ impl IntoResponse for AppError {
             }
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg.clone()),
+            AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
         };
 
         tracing::warn!(status = status.as_u16(), error = %error_message, "Application error");
@@ -53,6 +55,7 @@ impl std::fmt::Display for AppError {
             AppError::InternalServerError(msg) => write!(f, "Internal server error: {}", msg),
             AppError::Conflict(msg) => write!(f, "Conflict: {}", msg),
             AppError::Forbidden(msg) => write!(f, "Forbidden: {}", msg),
+            AppError::TooManyRequests(msg) => write!(f, "Too many requests: {}", msg),
         }
     }
 }

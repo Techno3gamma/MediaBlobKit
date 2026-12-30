@@ -13,6 +13,10 @@ pub struct Model {
     pub filename: String,
     pub mime_type: String,
     pub size: i64,
+    pub original_status: String, // present, deleted, missing, unknown
+    pub original_bytes: Option<i64>,
+    pub original_width: Option<i32>,
+    pub original_height: Option<i32>,
     pub status: String, // uploaded, processing, ready, error
     pub variants_json: Json,
     pub content_hash: Option<String>,
@@ -29,11 +33,19 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Project,
+    #[sea_orm(has_many = "super::file_variant::Entity")]
+    FileVariant,
 }
 
 impl Related<super::project::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Project.def()
+    }
+}
+
+impl Related<super::file_variant::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::FileVariant.def()
     }
 }
 

@@ -4,4 +4,9 @@ pub mod project;
 pub mod api_key;
 pub mod file;
 pub mod job;
-
+pub mod storage_bucket;
+pub mod bucket_access_grant;
+pub mod file_variant;
+pub mod storage_reconciliation_task;
+pub mod project_migration;
+pub mod project_migration_item;
