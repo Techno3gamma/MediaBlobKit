@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/context/AuthContext'
 import { ThemeProvider } from '@/context/ThemeContext'
 import { ToastProvider } from '@/context/ToastContext'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Header } from '@/components/layout/Header'
 import { Login } from '@/pages/Login'
@@ -41,7 +42,7 @@ const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           setIsOpenMobile={setIsOpenMobile}
         />
 
-        <main className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto overflow-y-auto">
+        <main className="flex-1 flex flex-col px-4 py-5 md:px-6 md:py-6 w-full overflow-y-auto">
           {children}
         </main>
       </div>
@@ -59,7 +60,7 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode; allowedRoles?: strin
     return (
       <div className="min-h-screen bg-background flex items-center justify-center text-xs font-mono text-muted-foreground">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-primary motion-safe:animate-pulse" />
           <span>Authenticating workspace...</span>
         </div>
       </div>
@@ -85,7 +86,7 @@ const PublicRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center text-xs font-mono text-muted-foreground">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-primary motion-safe:animate-pulse" />
           <span>Loading workspace...</span>
         </div>
       </div>
@@ -102,9 +103,10 @@ const PublicRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 export function App() {
   return (
     <ThemeProvider>
-      <ToastProvider>
-        <AuthProvider>
-          <BrowserRouter basename="/dashboard">
+      <TooltipProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <BrowserRouter basename="/dashboard">
             <Routes>
               {/* Public Routes */}
               <Route
@@ -173,6 +175,7 @@ export function App() {
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>
+      </TooltipProvider>
     </ThemeProvider>
   )
 }

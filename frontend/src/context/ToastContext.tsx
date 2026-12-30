@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback } from 'react'
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react'
+import { RiCheckboxCircleFill, RiErrorWarningFill, RiInformationFill, RiCloseLine } from '@remixicon/react'
 import { cn } from '@/lib/utils'
 
 export type ToastVariant = 'default' | 'success' | 'destructive' | 'info'
@@ -68,7 +68,7 @@ export const Toaster: React.FC<{ toasts: ToastItem[]; dismiss: (id: string) => v
   if (toasts.length === 0) return null
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none p-4 sm:p-0">
+    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-full pointer-events-none p-4 sm:p-0">
       {toasts.map((t) => {
         const isSuccess = t.variant === 'success'
         const isDestructive = t.variant === 'destructive'
@@ -78,43 +78,40 @@ export const Toaster: React.FC<{ toasts: ToastItem[]; dismiss: (id: string) => v
           <div
             key={t.id}
             className={cn(
-              'pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl border shadow-xl backdrop-blur-xl transition-all animate-in slide-in-from-bottom-5 duration-200 text-xs',
+              'pointer-events-auto flex items-start gap-3 p-3.5 rounded-lg border bg-popover text-popover-foreground shadow-sm transition-all animate-in slide-in-from-bottom-4 duration-150 text-xs',
               isDestructive
-                ? 'bg-[#180808]/90 border-destructive/30 text-destructive-foreground'
+                ? 'border-destructive/40'
                 : isSuccess
-                ? 'bg-[#09170f]/90 border-emerald-500/30 text-foreground'
+                ? 'border-emerald-500/35'
                 : isInfo
-                ? 'bg-[#091220]/90 border-sky-500/30 text-foreground'
-                : 'bg-[#0f1011]/90 border-white/[0.1] text-foreground'
+                ? 'border-sky-500/35'
+                : 'border-border'
             )}
           >
             <div className="shrink-0 mt-0.5">
-              {isSuccess && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-              {isDestructive && <AlertCircle className="h-4 w-4 text-destructive" />}
-              {isInfo && <Info className="h-4 w-4 text-sky-400" />}
+              {isSuccess && <RiCheckboxCircleFill className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
+              {isDestructive && <RiErrorWarningFill className="h-4 w-4 text-destructive" />}
+              {isInfo && <RiInformationFill className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
               {!isSuccess && !isDestructive && !isInfo && (
-                <Info className="h-4 w-4 text-primary" />
+                <RiInformationFill className="h-4 w-4 text-foreground" />
               )}
             </div>
 
             <div className="flex-1 min-w-0 space-y-0.5">
-              {t.title && (
-                <p className="font-semibold tracking-tight text-foreground leading-none">
-                  {t.title}
-                </p>
-              )}
+              {t.title && <p className="font-medium text-foreground leading-tight">{t.title}</p>}
               {t.description && (
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <div className="text-muted-foreground text-[11px] leading-relaxed break-words">
                   {t.description}
-                </p>
+                </div>
               )}
             </div>
 
             <button
               onClick={() => dismiss(t.id)}
-              className="shrink-0 text-muted-foreground hover:text-foreground p-0.5 rounded transition-colors"
+              className="shrink-0 text-muted-foreground hover:text-foreground transition-colors p-0.5 rounded"
+              aria-label="Dismiss notification"
             >
-              <X className="h-3.5 w-3.5" />
+              <RiCloseLine className="h-3.5 w-3.5" />
             </button>
           </div>
         )

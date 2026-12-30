@@ -4,12 +4,29 @@ import type { User, PaginatedResponse, Role } from '@/types/api'
 import { formatDate } from '@/lib/utils'
 import { useToast } from '@/context/ToastContext'
 import { Button } from '@/components/ui/button'
+import { ActionTooltip } from '@/components/ui/tooltip'
 import { Input } from '@/components/ui/input'
-import { Dialog } from '@/components/ui/dialog'
-import { AlertDialog } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
+import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetFooter,
+} from '@/components/ui/sheet'
+import { ConfirmAlertDialog } from '@/components/ConfirmAlertDialog'
 import { Pagination } from '@/components/ui/pagination'
-import { Plus, Trash2, ShieldCheck, UserCheck, Edit2 } from 'lucide-react'
+import { RiAddLine, RiDeleteBin6Line, RiShieldStarFill, RiUser3Line, RiPencilLine } from '@remixicon/react'
 
 export const UsersPage: React.FC = () => {
   const { toast } = useToast()
@@ -22,7 +39,7 @@ export const UsersPage: React.FC = () => {
   const [totalItems, setTotalItems] = useState(0)
   const [totalPages, setTotalPages] = useState(1)
 
-  // Create User Modal
+  // Create User Sheet
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -30,7 +47,7 @@ export const UsersPage: React.FC = () => {
   const [createError, setCreateError] = useState('')
   const [creatingUser, setCreatingUser] = useState(false)
 
-  // Edit User Modal
+  // Edit User Sheet
   const [userToEdit, setUserToEdit] = useState<User | null>(null)
   const [editRole, setEditRole] = useState<Role>('user')
   const [editPassword, setEditPassword] = useState('')
@@ -170,93 +187,103 @@ export const UsersPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1 border-b border-border/60">
+    <div className="mbk-page-enter flex-1 flex flex-col gap-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">User Management</h2>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-secondary text-muted-foreground border border-border/60">
-              {totalItems} accounts
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Administration panel for provisioning accounts, managing roles, and rotating passwords
+          <h1 className="font-display text-3xl sm:text-[34px] font-medium tracking-tight text-foreground">
+            User Management
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Provision dashboard accounts, manage RBAC roles, and rotate passwords.
           </p>
         </div>
 
-        <Button onClick={() => setIsCreateOpen(true)} className="gap-1.5 self-start sm:self-auto" size="sm">
-          <Plus className="h-3.5 w-3.5" />
-          <span>Provision User</span>
-        </Button>
+        <ActionTooltip label="Provision User" side="bottom">
+          <Button
+            onClick={() => setIsCreateOpen(true)}
+            className="self-start sm:self-auto"
+            size="icon-lg"
+            aria-label="Provision User"
+          >
+            <RiAddLine className="h-4 w-4" />
+          </Button>
+        </ActionTooltip>
       </div>
 
       {loading ? (
-        <div className="py-20 text-center text-xs text-muted-foreground flex items-center justify-center gap-2 font-mono">
-          <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
-          Loading user records...
+        <div className="space-y-2">
+          {[1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-12 w-full rounded-md" />
+          ))}
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="border border-border/80 rounded-lg bg-card/60 overflow-hidden shadow-sm backdrop-blur-sm">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-background/80 border-b border-border/70 text-[10px] font-medium uppercase text-muted-foreground tracking-wider font-mono">
-                  <tr>
-                    <th className="py-2.5 px-4 font-sans">Username</th>
-                    <th className="py-2.5 px-3">Role</th>
-                    <th className="py-2.5 px-3">User ID</th>
-                    <th className="py-2.5 px-3 font-sans">Created Date</th>
-                    <th className="py-2.5 px-4 text-right font-sans">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/40 font-mono">
-                  {users.map((u) => (
-                    <tr key={u.id} className="hover:bg-white/[0.03] transition-colors group font-sans">
-                      <td className="py-2.5 px-4 font-medium text-foreground flex items-center gap-2">
+        <div className="flex-1 flex flex-col gap-4">
+          <div className="rounded-xl border border-border bg-card overflow-hidden">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40">
+                  <TableHead className="text-xs pl-4">Username</TableHead>
+                  <TableHead className="text-xs">Role</TableHead>
+                  <TableHead className="text-xs">User ID</TableHead>
+                  <TableHead className="text-xs">Created</TableHead>
+                  <TableHead className="text-right text-xs pr-4">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {users.map((u) => (
+                  <TableRow key={u.id}>
+                    <TableCell className="font-medium text-sm text-foreground pl-4">
+                      <div className="flex items-center gap-2">
                         {u.role === 'su' ? (
-                          <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                          <RiShieldStarFill className="h-4 w-4 text-amber-500" />
                         ) : (
-                          <UserCheck className="h-3.5 w-3.5 text-primary" />
+                          <RiUser3Line className="h-4 w-4 text-muted-foreground" />
                         )}
                         <span>{u.username}</span>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono">
-                        <Badge variant={u.role === 'su' ? 'default' : u.role === 'admin' ? 'secondary' : 'outline'} className="text-[10px] uppercase font-mono">
-                          {u.role}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 px-3 text-muted-foreground text-[11px] font-mono">{u.id}</td>
-                      <td className="py-2.5 px-3 text-muted-foreground text-[11px]">{formatDate(u.created_at)}</td>
-                      <td className="py-2.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <span className="text-xs uppercase font-mono font-medium text-foreground">
+                        {u.role}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs font-mono">{u.id}</TableCell>
+                    <TableCell className="text-muted-foreground text-sm tabular-nums">{formatDate(u.created_at)}</TableCell>
+                    <TableCell className="text-right pr-4">
+                      <div className="flex items-center justify-end gap-1">
+                        <ActionTooltip label="Edit Role / Password" side="top">
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
                             onClick={() => handleOpenEdit(u)}
-                            className="h-7 w-7 rounded inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-white/[0.06] transition-colors"
-                            title="Edit User Role / Password"
+                            aria-label={`Edit ${u.username}`}
                           >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </button>
-                          {u.role !== 'su' && (
-                            <button
+                            <RiPencilLine className="h-3.5 w-3.5" />
+                          </Button>
+                        </ActionTooltip>
+                        {u.role !== 'su' && (
+                          <ActionTooltip label="Delete User" side="top">
+                            <Button
+                              variant="ghost"
+                              size="icon-xs"
                               onClick={() => setUserToDelete(u)}
-                              className="h-7 w-7 rounded inline-flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                              title="Delete User"
+                              className="text-muted-foreground hover:text-destructive"
+                              aria-label={`Delete ${u.username}`}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                              <RiDeleteBin6Line className="h-3.5 w-3.5" />
+                            </Button>
+                          </ActionTooltip>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
 
-          {/* Pagination Controls */}
           <Pagination
+            className="mt-auto"
             currentPage={page}
             totalPages={totalPages}
             totalItems={totalItems}
@@ -270,8 +297,7 @@ export const UsersPage: React.FC = () => {
         </div>
       )}
 
-      {/* Shadcn Alert Dialog: Delete User Confirmation */}
-      <AlertDialog
+      <ConfirmAlertDialog
         open={!!userToDelete}
         onClose={() => setUserToDelete(null)}
         onConfirm={handleConfirmDeleteUser}
@@ -279,109 +305,138 @@ export const UsersPage: React.FC = () => {
         variant="destructive"
         title="Delete User Account"
         description={`Are you sure you want to delete user account "${userToDelete?.username}"? The user will immediately lose access to this workspace.`}
-        confirmLabel="Delete User"
+        confirmText="Delete User"
       />
 
-      {/* Edit User Modal */}
-      <Dialog open={!!userToEdit} onClose={() => setUserToEdit(null)} title={`Edit User - ${userToEdit?.username}`} className="max-w-md">
-        <form onSubmit={handleUpdateUser} className="space-y-4 pt-1">
-          {editError && (
-            <div className="p-2.5 rounded-md bg-destructive/10 border border-destructive/20 text-destructive text-xs font-medium">
-              {editError}
+      {/* Edit User Sheet */}
+      <Sheet open={!!userToEdit} onOpenChange={(nextOpen) => !nextOpen && !updatingUser && setUserToEdit(null)}>
+        <SheetContent side="right" className="w-full sm:max-w-md p-0 gap-0">
+          <SheetHeader className="border-b border-border px-6 py-4">
+            <SheetTitle className="text-base font-semibold tracking-tight">
+              Edit User
+            </SheetTitle>
+            <SheetDescription className="text-sm">
+              Update role assignment or reset password for {userToEdit?.username}.
+            </SheetDescription>
+          </SheetHeader>
+
+          <form onSubmit={handleUpdateUser} className="flex flex-1 flex-col min-h-0">
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+              {editError && (
+                <div className="p-3 rounded-md bg-destructive/10 border border-destructive/30 text-destructive text-xs font-medium">
+                  {editError}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-user-role" className="text-xs">Role Permission</Label>
+                <select
+                  id="edit-user-role"
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as Role)}
+                  className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value="user">User (Standard Access)</option>
+                  <option value="admin">Admin (Project Owner &amp; Team Manager)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-user-password" className="text-xs">Reset Password (Optional)</Label>
+                <Input
+                  id="edit-user-password"
+                  type="password"
+                  placeholder="Leave blank to keep existing password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
             </div>
-          )}
 
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider block">Role Permission</label>
-            <select
-              value={editRole}
-              onChange={(e) => setEditRole(e.target.value as Role)}
-              className="w-full h-8 rounded-md border border-border/80 bg-background/50 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="user" className="bg-card text-foreground">User (Standard Access)</option>
-              <option value="admin" className="bg-card text-foreground">Admin (Project Owner & Team Manager)</option>
-            </select>
-          </div>
+            <SheetFooter className="border-t border-border bg-muted/30 px-6 py-3.5 flex-row justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setUserToEdit(null)} disabled={updatingUser}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={updatingUser}>
+                {updatingUser ? 'Updating...' : 'Save Changes'}
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
 
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider block">
-              Reset Password (Optional)
-            </label>
-            <Input
-              type="password"
-              placeholder="Leave blank to keep existing password"
-              value={editPassword}
-              onChange={(e) => setEditPassword(e.target.value)}
-              className="h-8 text-xs"
-            />
-          </div>
+      {/* Create User Sheet */}
+      <Sheet open={isCreateOpen} onOpenChange={(nextOpen) => !nextOpen && !creatingUser && setIsCreateOpen(false)}>
+        <SheetContent side="right" className="w-full sm:max-w-md p-0 gap-0">
+          <SheetHeader className="border-b border-border px-6 py-4">
+            <SheetTitle className="text-base font-semibold tracking-tight">
+              Provision New Account
+            </SheetTitle>
+            <SheetDescription className="text-xs">
+              Create a dashboard operator or admin account.
+            </SheetDescription>
+          </SheetHeader>
 
-          <div className="pt-2 flex justify-end gap-2 border-t border-border/40">
-            <Button type="button" variant="outline" size="sm" onClick={() => setUserToEdit(null)} disabled={updatingUser}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={updatingUser}>
-              {updatingUser ? 'Updating...' : 'Save Changes'}
-            </Button>
-          </div>
-        </form>
-      </Dialog>
+          <form onSubmit={handleCreateUser} className="flex flex-1 flex-col min-h-0">
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+              {createError && (
+                <div className="p-3 rounded-md bg-destructive/10 border border-destructive/30 text-destructive text-xs font-medium">
+                  {createError}
+                </div>
+              )}
 
-      {/* Create User Modal */}
-      <Dialog open={isCreateOpen} onClose={() => setIsCreateOpen(false)} title="Provision New Account" className="max-w-md">
-        <form onSubmit={handleCreateUser} className="space-y-4 pt-1">
-          {createError && (
-            <div className="p-2.5 rounded-md bg-destructive/10 border border-destructive/20 text-destructive text-xs font-medium">
-              {createError}
+              <div className="space-y-1.5">
+                <Label htmlFor="create-username" className="text-xs">Username</Label>
+                <Input
+                  id="create-username"
+                  type="text"
+                  placeholder="backend_service"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  required
+                  className="h-9 text-xs font-mono"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="create-password" className="text-xs">Password</Label>
+                <Input
+                  id="create-password"
+                  type="password"
+                  placeholder="Enter secure password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                  className="h-9 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="create-role" className="text-xs">Role Permission</Label>
+                <select
+                  id="create-role"
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as Role)}
+                  className="w-full h-9 rounded-lg border border-input bg-background px-3 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value="user">User (Standard Access)</option>
+                  <option value="admin">Admin (Project Owner &amp; Team Manager)</option>
+                </select>
+              </div>
             </div>
-          )}
 
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider block">Username</label>
-            <Input
-              type="text"
-              placeholder="e.g. backend_service"
-              value={newUsername}
-              onChange={(e) => setNewUsername(e.target.value)}
-              required
-              className="h-8 text-xs"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider block">Password</label>
-            <Input
-              type="password"
-              placeholder="Enter secure password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              required
-              className="h-8 text-xs"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[10px] font-semibold uppercase text-muted-foreground tracking-wider block">Role Permission</label>
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value as Role)}
-              className="w-full h-8 rounded-md border border-border/80 bg-background/50 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="user" className="bg-card text-foreground">User (Standard Access)</option>
-              <option value="admin" className="bg-card text-foreground">Admin (Project Owner & Team Manager)</option>
-            </select>
-          </div>
-
-          <div className="pt-2 flex justify-end gap-2 border-t border-border/40">
-            <Button type="button" variant="outline" size="sm" onClick={() => setIsCreateOpen(false)} disabled={creatingUser}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={creatingUser || !newUsername.trim() || !newPassword}>
-              {creatingUser ? 'Provisioning...' : 'Create Account'}
-            </Button>
-          </div>
-        </form>
-      </Dialog>
+            <SheetFooter className="border-t border-border bg-muted/30 px-6 py-3.5 flex-row justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setIsCreateOpen(false)} disabled={creatingUser}>
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={creatingUser || !newUsername.trim() || !newPassword}>
+                {creatingUser ? 'Provisioning...' : 'Create Account'}
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

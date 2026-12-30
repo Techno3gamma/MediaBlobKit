@@ -4,23 +4,30 @@ import type { StorageBucket, BucketGrant } from '@/types/api'
 import { useToast } from '@/context/ToastContext'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { ActionTooltip } from '@/components/ui/tooltip'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { Dialog } from '@/components/ui/dialog'
-import { AlertDialog } from '@/components/ui/alert-dialog'
-import { BucketFormModal } from '@/components/BucketFormModal'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
-  Database,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Pencil,
-  Users,
-  CheckCircle2,
-  AlertCircle,
-  Lock,
-  Globe,
-} from 'lucide-react'
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from '@/components/ui/sheet'
+import { ConfirmAlertDialog } from '@/components/ConfirmAlertDialog'
+import { BucketFormSheet } from '@/components/BucketFormSheet'
+import {
+  RiDatabase2Fill,
+  RiAddLine,
+  RiRefreshLine,
+  RiDeleteBin6Line,
+  RiPencilLine,
+  RiGroupLine,
+  RiCheckboxCircleFill,
+  RiErrorWarningFill,
+  RiLock2Fill,
+  RiGlobalLine,
+} from '@remixicon/react'
 
 export const SettingsPage: React.FC = () => {
   const { toast } = useToast()
@@ -32,7 +39,7 @@ export const SettingsPage: React.FC = () => {
   const [bucketToDelete, setBucketToDelete] = useState<StorageBucket | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  // Grants Modal
+  // Grants Sheet
   const [grantsBucket, setGrantsBucket] = useState<StorageBucket | null>(null)
   const [grants, setGrants] = useState<BucketGrant[]>([])
   const [grantUsername, setGrantUsername] = useState('')
@@ -156,45 +163,42 @@ export const SettingsPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1 border-b border-border/60">
+    <div className="mbk-page-enter space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
-              Settings → Storage Buckets
-            </h2>
-            {!loading && (
-              <Badge variant="secondary" className="font-mono">
-                {buckets.length}
-              </Badge>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Register and verify AWS S3, MinIO, Oracle Object Storage, and S3-compatible connections
+          <h1 className="font-display text-3xl sm:text-[34px] font-medium tracking-tight text-foreground">
+            Storage Buckets
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Register and verify AWS S3, MinIO, Oracle Object Storage, and S3-compatible connections.
           </p>
         </div>
 
-        <Button
-          size="sm"
-          className="gap-1.5 self-start sm:self-auto"
-          onClick={() => {
-            setEditingBucket(null)
-            setIsFormOpen(true)
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Add Storage Bucket</span>
-        </Button>
+        <ActionTooltip label="Add Storage Bucket" side="bottom">
+          <Button
+            size="icon-lg"
+            className="self-start sm:self-auto"
+            onClick={() => {
+              setEditingBucket(null)
+              setIsFormOpen(true)
+            }}
+            aria-label="Add Storage Bucket"
+          >
+            <RiAddLine className="h-4 w-4" />
+          </Button>
+        </ActionTooltip>
       </div>
 
       {loading ? (
-        <div className="py-20 text-center text-xs text-muted-foreground font-mono">
-          Loading storage connections...
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-56 w-full rounded-lg" />
+          ))}
         </div>
       ) : buckets.length === 0 ? (
-        <Card className="p-12 text-center border-dashed border-border/80 bg-transparent">
-          <div className="h-10 w-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3 border border-primary/20">
-            <Database className="h-5 w-5" />
+        <Card className="p-12 text-center border-dashed shadow-none">
+          <div className="h-10 w-10 rounded-md bg-muted text-foreground flex items-center justify-center mx-auto mb-3 border border-border">
+            <RiDatabase2Fill className="h-5 w-5" />
           </div>
           <h3 className="text-sm font-semibold text-foreground">No Storage Buckets Registered</h3>
           <p className="text-xs text-muted-foreground mt-1 mb-4 max-w-sm mx-auto">
@@ -213,122 +217,134 @@ export const SettingsPage: React.FC = () => {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {buckets.map((bucket) => (
-            <Card key={bucket.id} className="flex flex-col justify-between">
+            <Card key={bucket.id} className="mbk-card-interactive flex flex-col justify-between hover:border-foreground/20">
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <CardTitle className="truncate flex items-center gap-1.5 text-sm">
+                    <CardTitle className="truncate flex items-center gap-2 text-lg font-semibold tracking-tight">
                       <span>{bucket.name}</span>
                       {bucket.is_legacy_default && (
-                        <Badge variant="secondary" className="text-[9px] font-mono">
+                        <span className="text-xs font-mono font-normal text-muted-foreground">
                           Legacy
-                        </Badge>
+                        </span>
                       )}
                     </CardTitle>
-                    <CardDescription className="font-mono text-[11px] truncate mt-1">
-                      {bucket.provider.toUpperCase()} • {bucket.bucket_name}
+                    <CardDescription className="font-mono text-xs truncate mt-1">
+                      {bucket.provider.toUpperCase()} / {bucket.bucket_name}
                     </CardDescription>
                   </div>
 
                   {bucket.connection_status === 'connected' ? (
-                    <Badge variant="success" className="gap-1 text-[10px]">
-                      <CheckCircle2 className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                      <RiCheckboxCircleFill className="h-3.5 w-3.5" />
                       Connected
-                    </Badge>
+                    </span>
                   ) : bucket.connection_status === 'error' ? (
-                    <Badge variant="destructive" className="gap-1 text-[10px]">
-                      <AlertCircle className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive shrink-0">
+                      <RiErrorWarningFill className="h-3.5 w-3.5" />
                       Error
-                    </Badge>
+                    </span>
                   ) : (
-                    <Badge variant="secondary" className="text-[10px]">
+                    <span className="text-xs text-muted-foreground shrink-0">
                       Unknown
-                    </Badge>
+                    </span>
                   )}
                 </div>
               </CardHeader>
 
-              <CardContent className="space-y-2 text-xs pt-0">
-                <div className="p-2.5 rounded-md bg-background/50 border border-border/60 space-y-1.5 font-mono text-[11px]">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Endpoint</span>
+              <CardContent className="pt-0 space-y-2.5 text-sm">
+                <div className="border-t border-border divide-y divide-border font-mono text-[13px]">
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground shrink-0 font-sans">Endpoint</span>
                     <span className="truncate text-foreground">{bucket.endpoint || 'AWS Default'}</span>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Region</span>
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground shrink-0 font-sans">Region</span>
                     <span className="text-foreground">{bucket.region}</span>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Access / Visibility</span>
-                    <span className="flex items-center gap-1 text-foreground">
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground shrink-0 font-sans">Access / visibility</span>
+                    <span className="flex items-center gap-1.5 text-foreground">
                       {bucket.access_mode === 'private' ? (
-                        <Lock className="h-3 w-3 text-emerald-400" />
+                        <RiLock2Fill className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <Globe className="h-3 w-3 text-amber-400" />
+                        <RiGlobalLine className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
                       )}
                       {bucket.access_mode} / {bucket.visibility}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted-foreground">Assigned Projects</span>
-                    <span className="text-foreground font-semibold">{bucket.assigned_project_count}</span>
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground shrink-0 font-sans">Projects</span>
+                    <span className="text-foreground font-semibold tabular-nums">
+                      {bucket.assigned_project_count}
+                    </span>
                   </div>
                 </div>
 
                 {bucket.last_error && (
-                  <p className="text-[11px] text-destructive line-clamp-2">{bucket.last_error}</p>
+                  <p className="text-sm text-destructive line-clamp-2">{bucket.last_error}</p>
                 )}
               </CardContent>
 
-              <CardFooter className="pt-2 border-t border-border/40 flex items-center justify-between gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleCheckConnection(bucket)}
-                  disabled={checkingId === bucket.id}
-                  className="text-[11px] gap-1"
-                >
-                  <RefreshCw className={`h-3 w-3 ${checkingId === bucket.id ? 'animate-spin' : ''}`} />
-                  <span>Check</span>
-                </Button>
+              <CardFooter className="justify-between gap-1.5">
+                <ActionTooltip label="Check Connection" side="top">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => handleCheckConnection(bucket)}
+                    disabled={checkingId === bucket.id}
+                    aria-label={`Check connection for ${bucket.name}`}
+                  >
+                    <RiRefreshLine className={`h-3.5 w-3.5 ${checkingId === bucket.id ? 'motion-safe:animate-spin' : ''}`} />
+                  </Button>
+                </ActionTooltip>
 
                 {bucket.can_manage && (
                   <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => openGrants(bucket)}
-                      title="Manage Access Grants"
-                      className="h-7 w-7"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        setEditingBucket(bucket)
-                        setIsFormOpen(true)
-                      }}
-                      title="Edit Bucket"
-                      className="h-7 w-7"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={bucket.assigned_project_count > 0}
-                      onClick={() => setBucketToDelete(bucket)}
-                      title={
+                    <ActionTooltip label="Manage Access Grants" side="top">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => openGrants(bucket)}
+                        aria-label={`Manage Access Grants for ${bucket.name}`}
+                      >
+                        <RiGroupLine className="h-3.5 w-3.5" />
+                      </Button>
+                    </ActionTooltip>
+                    <ActionTooltip label="Edit Bucket" side="top">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => {
+                          setEditingBucket(bucket)
+                          setIsFormOpen(true)
+                        }}
+                        aria-label={`Edit ${bucket.name}`}
+                      >
+                        <RiPencilLine className="h-3.5 w-3.5" />
+                      </Button>
+                    </ActionTooltip>
+                    <ActionTooltip
+                      label={
                         bucket.assigned_project_count > 0
                           ? 'Cannot delete bucket with assigned projects'
                           : 'Delete Bucket'
                       }
-                      className="h-7 w-7 text-muted-foreground hover:text-destructive disabled:opacity-40"
+                      side="top"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                      <span className="inline-flex">
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={bucket.assigned_project_count > 0}
+                          onClick={() => setBucketToDelete(bucket)}
+                          aria-label={`Delete ${bucket.name}`}
+                          className="text-muted-foreground hover:text-destructive disabled:opacity-40"
+                        >
+                          <RiDeleteBin6Line className="h-3.5 w-3.5" />
+                        </Button>
+                      </span>
+                    </ActionTooltip>
                   </div>
                 )}
               </CardFooter>
@@ -337,63 +353,68 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      <BucketFormModal
+      <BucketFormSheet
         open={isFormOpen}
         onClose={() => setIsFormOpen(false)}
         initialBucket={editingBucket}
         onSaved={() => fetchBuckets()}
       />
 
-      <Dialog
-        open={!!grantsBucket}
-        onClose={() => setGrantsBucket(null)}
-        title={`Access Grants — ${grantsBucket?.name}`}
-        description="Explicitly share this bucket with other dashboard users"
-        className="max-w-md"
-      >
-        <div className="space-y-4">
-          <form onSubmit={handleAddGrant} className="flex gap-2">
-            <Input
-              type="text"
-              placeholder="Username to grant access"
-              value={grantUsername}
-              onChange={(e) => setGrantUsername(e.target.value)}
-              className="h-8 text-xs"
-              required
-            />
-            <Button type="submit" size="sm" disabled={addingGrant}>
-              Grant
-            </Button>
-          </form>
+      <Sheet open={!!grantsBucket} onOpenChange={(nextOpen) => !nextOpen && setGrantsBucket(null)}>
+        <SheetContent side="right" className="w-full sm:max-w-md p-0 gap-0">
+          <SheetHeader className="border-b border-border px-6 py-4">
+            <SheetTitle className="text-base font-semibold tracking-tight">
+              Access Grants
+            </SheetTitle>
+            <SheetDescription className="text-sm">
+              Share {grantsBucket?.name} with other dashboard users.
+            </SheetDescription>
+          </SheetHeader>
 
-          {grants.length === 0 ? (
-            <p className="text-xs text-muted-foreground italic text-center py-4">
-              No explicit user grants configured.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {grants.map((g) => (
-                <div
-                  key={g.id}
-                  className="flex items-center justify-between p-2 rounded-md border border-border/70 text-xs"
-                >
-                  <span className="font-medium">{g.username}</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleRevokeGrant(g.user_id)}
-                    className="h-6 text-[11px] text-destructive"
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <form onSubmit={handleAddGrant} className="flex gap-2">
+              <Input
+                type="text"
+                placeholder="Username to grant access"
+                value={grantUsername}
+                onChange={(e) => setGrantUsername(e.target.value)}
+                className="h-9 text-xs"
+                required
+              />
+              <Button type="submit" size="sm" className="h-9" disabled={addingGrant}>
+                {addingGrant ? 'Adding...' : 'Grant'}
+              </Button>
+            </form>
+
+            {grants.length === 0 ? (
+              <div className="rounded-md border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                No explicit user grants configured.
+              </div>
+            ) : (
+              <div className="rounded-md border border-border divide-y divide-border">
+                {grants.map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex items-center justify-between px-3 py-2.5 text-xs"
                   >
-                    Revoke
-                  </Button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Dialog>
+                    <span className="font-medium text-foreground">{g.username}</span>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => handleRevokeGrant(g.user_id)}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
 
-      <AlertDialog
+      <ConfirmAlertDialog
         open={!!bucketToDelete}
         onClose={() => setBucketToDelete(null)}
         onConfirm={handleDeleteBucket}
@@ -401,7 +422,7 @@ export const SettingsPage: React.FC = () => {
         variant="destructive"
         title="Delete Storage Bucket"
         description={`Remove bucket connection "${bucketToDelete?.name}"? Underlying S3 objects are not deleted.`}
-        confirmLabel="Delete Bucket"
+        confirmText="Delete Bucket"
       />
     </div>
   )
