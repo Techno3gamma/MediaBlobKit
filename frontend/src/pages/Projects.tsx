@@ -63,6 +63,29 @@ const KEY_LIMIT_FORMATS = ['webp', 'jpg', 'png', 'avif', 'gif', 'original']
 const FIT_OPTIONS = ['cover', 'contain', 'fill', 'inside']
 
 type PermChoice = boolean | null
+type StorageUnit = 'KB' | 'MB' | 'GB' | 'unlimited'
+const STORAGE_UNIT_BYTES: Record<'KB' | 'MB' | 'GB', number> = {
+  KB: 1024,
+  MB: 1024 * 1024,
+  GB: 1024 * 1024 * 1024,
+}
+
+function bytesToUnitValue(bytes: number): { value: string; unit: StorageUnit } {
+  if (bytes === -1) return { value: '', unit: 'unlimited' }
+  if (bytes >= STORAGE_UNIT_BYTES.GB && bytes % STORAGE_UNIT_BYTES.GB === 0) {
+    return { value: String(bytes / STORAGE_UNIT_BYTES.GB), unit: 'GB' }
+  }
+  if (bytes >= STORAGE_UNIT_BYTES.MB && bytes % STORAGE_UNIT_BYTES.MB === 0) {
+    return { value: String(bytes / STORAGE_UNIT_BYTES.MB), unit: 'MB' }
+  }
+  if (bytes >= STORAGE_UNIT_BYTES.GB) {
+    return { value: String(Number((bytes / STORAGE_UNIT_BYTES.GB).toFixed(2))), unit: 'GB' }
+  }
+  if (bytes >= STORAGE_UNIT_BYTES.MB) {
+    return { value: String(Number((bytes / STORAGE_UNIT_BYTES.MB).toFixed(2))), unit: 'MB' }
+  }
+  return { value: String(Number((bytes / STORAGE_UNIT_BYTES.KB).toFixed(2))), unit: 'KB' }
+}
 interface PermDraft {
   read: PermChoice
   write: PermChoice
@@ -481,6 +504,8 @@ export const Projects: React.FC = () => {
   const [editAccessPolicy, setEditAccessPolicy] = useState<'public' | 'signed' | 'authenticated'>('public')
   const [editTransformsLimit, setEditTransformsLimit] = useState<number | null>(null)
   const [editStorageLimit, setEditStorageLimit] = useState<number | null>(null)
+  const [storageLimitInput, setStorageLimitInput] = useState('5')
+  const [storageLimitUnit, setStorageLimitUnit] = useState<StorageUnit>('GB')
   const [savingSettings, setSavingSettings] = useState(false)
   const [showPresetsDropdown, setShowPresetsDropdown] = useState(false)
   const [customVariantName, setCustomVariantName] = useState('')
@@ -772,7 +797,11 @@ export const Projects: React.FC = () => {
     setEditUrlMode(project.url_mode || 'direct')
     setEditAccessPolicy(project.url_mode === 'direct' ? 'public' : (project.access_policy || 'public'))
     setEditTransformsLimit(project.transforms_limit !== undefined ? project.transforms_limit : 10000)
-    setEditStorageLimit(project.storage_limit_bytes !== undefined ? project.storage_limit_bytes : 5368709120)
+    const initialStorageBytes = project.storage_limit_bytes !== undefined ? project.storage_limit_bytes : 5368709120
+    setEditStorageLimit(initialStorageBytes)
+    const converted = bytesToUnitValue(initialStorageBytes)
+    setStorageLimitInput(converted.value)
+    setStorageLimitUnit(converted.unit)
     setDestBucketId('')
     setIsSettingsOpen(true)
     setShowPresetsDropdown(false)
@@ -1623,13 +1652,57 @@ export const Projects: React.FC = () => {
                 </h4>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Storage Limit (Bytes)</label>
-                    <Input
-                      type="number"
-                      value={editStorageLimit ?? ''}
-                      onChange={(e) => setEditStorageLimit(e.target.value ? Number(e.target.value) : 0)}
-                      className="h-8 text-xs font-mono"
-                    />
+                    <label className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Storage Limit</label>
+                    <div className="flex bg-background border border-border/80 rounded-md focus-within:ring-1 focus-within:ring-primary overflow-hidden">
+                      <Input
+                        type="number"
+                        min={0}
+                        step="any"
+                        disabled={storageLimitUnit === 'unlimited'}
+                        value={storageLimitUnit === 'unlimited' ? '' : storageLimitInput}
+                        placeholder={storageLimitUnit === 'unlimited' ? '∞' : '0'}
+                        onChange={(e) => {
+                          const raw = e.target.value
+                          setStorageLimitInput(raw)
+                          if (storageLimitUnit !== 'unlimited') {
+                            const num = Number(raw)
+                            setEditStorageLimit(Number.isFinite(num) && num >= 0 ? Math.round(num * STORAGE_UNIT_BYTES[storageLimitUnit]) : 0)
+                          }
+                        }}
+                        className="flex-1 h-8 text-xs font-mono border-none focus-visible:ring-0 px-2"
+                      />
+                      <select
+                        aria-label="Storage Limit Unit"
+                        value={storageLimitUnit}
+                        onChange={(e) => {
+                          const nextUnit = e.target.value as StorageUnit
+                          setStorageLimitUnit(nextUnit)
+                          if (nextUnit === 'unlimited') {
+                            setStorageLimitInput('')
+                            setEditStorageLimit(-1)
+                          } else {
+                            const currentBytes =
+                              editStorageLimit !== null && editStorageLimit >= 0
+                                ? editStorageLimit
+                                : 5 * STORAGE_UNIT_BYTES.GB
+                            const convertedVal = Number((currentBytes / STORAGE_UNIT_BYTES[nextUnit]).toFixed(2))
+                            setStorageLimitInput(String(convertedVal))
+                            setEditStorageLimit(currentBytes)
+                          }
+                        }}
+                        className="h-8 text-xs font-mono bg-secondary/40 border-l border-border/80 px-2 text-foreground cursor-pointer focus:outline-none"
+                      >
+                        <option value="KB">KB</option>
+                        <option value="MB">MB</option>
+                        <option value="GB">GB</option>
+                        <option value="unlimited">Unlimited</option>
+                      </select>
+                    </div>
+                    <p className="text-[10px] font-mono text-muted-foreground">
+                      {storageLimitUnit === 'unlimited'
+                        ? 'Unlimited storage (-1)'
+                        : `${(editStorageLimit ?? 0).toLocaleString()} bytes`}
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider block">Monthly Transforms Limit</label>
@@ -1639,6 +1712,9 @@ export const Projects: React.FC = () => {
                       onChange={(e) => setEditTransformsLimit(e.target.value ? Number(e.target.value) : 0)}
                       className="h-8 text-xs font-mono"
                     />
+                    <p className="text-[10px] font-mono text-muted-foreground">
+                      {editTransformsLimit === -1 ? 'Unlimited transforms (-1)' : 'Use -1 for unlimited'}
+                    </p>
                   </div>
                 </div>
               </div>
