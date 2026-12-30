@@ -770,7 +770,7 @@ export const Projects: React.FC = () => {
     setEditVariants({ ...(project.settings.variants || {}) })
     setEditKeepOriginal(project.settings.keep_original !== false)
     setEditUrlMode(project.url_mode || 'direct')
-    setEditAccessPolicy(project.access_policy || 'public')
+    setEditAccessPolicy(project.url_mode === 'direct' ? 'public' : (project.access_policy || 'public'))
     setEditTransformsLimit(project.transforms_limit !== undefined ? project.transforms_limit : 10000)
     setEditStorageLimit(project.storage_limit_bytes !== undefined ? project.storage_limit_bytes : 5368709120)
     setDestBucketId('')
@@ -1314,7 +1314,13 @@ export const Projects: React.FC = () => {
               </label>
               <select
                 value={newUrlMode}
-                onChange={(e) => setNewUrlMode(e.target.value as 'direct' | 'managed')}
+                onChange={(e) => {
+                  const mode = e.target.value as 'direct' | 'managed'
+                  setNewUrlMode(mode)
+                  if (mode === 'direct') {
+                    setNewAccessPolicy('public')
+                  }
+                }}
                 className="w-full h-9 text-xs bg-background border border-border/80 rounded-md px-2.5 text-foreground"
               >
                 <option value="managed">Managed media (/m/id)</option>
@@ -1329,12 +1335,13 @@ export const Projects: React.FC = () => {
                 Delivery Policy
               </label>
               <select
-                value={newAccessPolicy}
+                value={newUrlMode === 'direct' ? 'public' : newAccessPolicy}
+                disabled={newUrlMode === 'direct'}
                 onChange={(e) => setNewAccessPolicy(e.target.value as 'public' | 'signed' | 'authenticated')}
-                className="w-full h-9 text-xs bg-background border border-border/80 rounded-md px-2.5 text-foreground"
+                className="w-full h-9 text-xs bg-background border border-border/80 rounded-md px-2.5 text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <option value="signed">Signed</option>
-                <option value="authenticated">Authenticated</option>
+                <option value="signed" disabled={newUrlMode === 'direct'}>Signed</option>
+                <option value="authenticated" disabled={newUrlMode === 'direct'}>Authenticated</option>
                 <option value="public">Public</option>
               </select>
             </div>
@@ -1571,7 +1578,13 @@ export const Projects: React.FC = () => {
                     <label className="text-[10px] uppercase font-semibold text-muted-foreground">URL Type</label>
                     <select
                       value={editUrlMode}
-                      onChange={(e) => setEditUrlMode(e.target.value as 'direct' | 'managed')}
+                      onChange={(e) => {
+                        const mode = e.target.value as 'direct' | 'managed'
+                        setEditUrlMode(mode)
+                        if (mode === 'direct') {
+                          setEditAccessPolicy('public')
+                        }
+                      }}
                       className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground"
                     >
                       <option value="managed">Managed media (/m/id)</option>
@@ -1583,13 +1596,14 @@ export const Projects: React.FC = () => {
                   <div className="space-y-1">
                     <label className="text-[10px] uppercase font-semibold text-muted-foreground">Managed Access Policy</label>
                     <select
-                      value={editAccessPolicy}
+                      value={editUrlMode === 'direct' ? 'public' : editAccessPolicy}
+                      disabled={editUrlMode === 'direct'}
                       onChange={(e) => setEditAccessPolicy(e.target.value as 'public' | 'signed' | 'authenticated')}
-                      className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground"
+                      className="w-full h-8 text-xs bg-background border border-border/80 rounded-md px-2 text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <option value="public">Public</option>
-                      <option value="signed">Signed</option>
-                      <option value="authenticated">Authenticated</option>
+                      <option value="signed" disabled={editUrlMode === 'direct'}>Signed</option>
+                      <option value="authenticated" disabled={editUrlMode === 'direct'}>Authenticated</option>
                     </select>
                   </div>
                 </div>
