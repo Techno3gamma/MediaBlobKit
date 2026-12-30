@@ -196,6 +196,7 @@ export const Projects: React.FC = () => {
   const { toast } = useToast()
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   // Pagination State
   const [page, setPage] = useState(1)
@@ -241,6 +242,7 @@ export const Projects: React.FC = () => {
 
   const fetchProjects = useCallback(async () => {
     setLoading(true)
+    setLoadFailed(false)
     try {
       const res = await api.get<PaginatedResponse<Project>>(`/projects?page=${page}&limit=${pageSize}`)
       setProjects(res.data.data)
@@ -248,6 +250,7 @@ export const Projects: React.FC = () => {
       setTotalPages(res.data.total_pages)
     } catch (e) {
       console.error(e)
+      setLoadFailed(true)
     } finally {
       setLoading(false)
     }
@@ -546,9 +549,11 @@ export const Projects: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">Projects</h2>
-            <Badge variant="secondary" className="font-mono">
-              {totalItems}
-            </Badge>
+            {!loading && !loadFailed && (
+              <Badge variant="secondary" className="font-mono">
+                {totalItems}
+              </Badge>
+            )}
           </div>
           <p className="text-xs text-muted-foreground mt-0.5">
             Manage multi-tenant storage buckets, API keys, and image transformation presets
@@ -565,6 +570,13 @@ export const Projects: React.FC = () => {
           <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
           Loading projects...
         </div>
+      ) : loadFailed ? (
+        <Card className="space-y-3 p-12 text-center">
+          <p role="alert" className="text-sm text-destructive">Couldn’t load projects.</p>
+          <Button onClick={fetchProjects} size="sm" variant="outline">
+            Retry
+          </Button>
+        </Card>
       ) : projects.length === 0 ? (
         <Card className="p-12 text-center border-dashed border-border/80 bg-transparent">
           <div className="h-10 w-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3 border border-primary/20">

@@ -1,0 +1,11 @@
+services:
+  app:
+    image: ${MBK_IMAGE:-ghcr.io/techno3gamma/mediablobkit:latest}
+    restart: unless-stopped
+    ports:
+      - "${MBK_PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"

@@ -72,7 +72,7 @@ api.interceptors.response.use(
           localStorage.removeItem('access_token')
           localStorage.removeItem('refresh_token')
           localStorage.removeItem('user')
-          window.location.href = '/login'
+          window.location.href = '/dashboard/login'
           return Promise.reject(refreshError)
         } finally {
           isRefreshing = false
@@ -80,7 +80,7 @@ api.interceptors.response.use(
       } else {
         isRefreshing = false
         // No refresh token, force login
-        window.location.href = '/login'
+        window.location.href = '/dashboard/login'
       }
     }
     return Promise.reject(error)

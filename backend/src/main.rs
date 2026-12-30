@@ -1,4 +1,4 @@
-// Copyright (C) 2025 CodeArtisanRiz. Licensed under GNU AGPLv3.
+// Copyright (C) 2025-2026 Techno3gamma. Licensed under GNU AGPLv3.
 
 mod entities;
 mod routes;

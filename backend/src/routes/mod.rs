@@ -1,4 +1,3 @@
-mod home;
 mod health;
 mod auth;
 mod users;
@@ -24,9 +23,9 @@ use crate::services::broadcaster::Broadcaster;
 // Define the OpenAPI documentation
 #[derive(OpenApi)]
 #[openapi(
+    servers((url = "/api", description = "MediaBlobKit API")),
     paths(
         // General endpoints
-        home::root,
         // Health check endpoints
         health::health_check,
         // Authentication endpoints
@@ -71,7 +70,6 @@ use crate::services::broadcaster::Broadcaster;
     components(
         schemas(
             // Home schemas
-            home::RootResponse,
             // Health schemas
             health::HealthResponse,
             // Auth schemas
@@ -199,7 +197,6 @@ pub fn create_routes(db: DatabaseConnection, broadcaster: Broadcaster) -> Router
 
     // Public routes (no auth required) and merge all together
     let app_routes = Router::new()
-        .route("/", get(home::root))
         .route("/health", get(health::health_check))
         .route("/favicon.ico", get(|| async { axum::http::StatusCode::NO_CONTENT }))
         .route("/auth/login", post(auth::login))
@@ -221,8 +218,28 @@ pub fn create_routes(db: DatabaseConnection, broadcaster: Broadcaster) -> Router
         .layer(tower_http::trace::TraceLayer::new_for_http())
         .with_state(db);
     
-    // Merge Swagger UI (which has no state) with the rest
+    use axum::{response::Redirect, routing::get_service};
+    use tower_http::services::{ServeDir, ServeFile};
+
+    let public = std::path::PathBuf::from(
+        std::env::var_os("STATIC_DIR").unwrap_or_else(|| "public".into()),
+    );
+    let index = ServeFile::new(public.join("index.html"));
+    let mut ui = Router::new()
+        .route("/", get(|| async { Redirect::temporary("/dashboard/") }))
+        .route("/dashboard", get(|| async { Redirect::temporary("/dashboard/") }))
+        .nest_service("/dashboard/assets", ServeDir::new(public.join("assets")))
+        .route("/dashboard/favicon.svg", get_service(ServeFile::new(public.join("favicon.svg"))))
+        .route("/dashboard/icons.svg", get_service(ServeFile::new(public.join("icons.svg"))));
+
+    for path in ["/dashboard/", "/dashboard/login", "/dashboard/projects",
+                 "/dashboard/media", "/dashboard/jobs", "/dashboard/users"] {
+        ui = ui.route(path, get_service(index.clone()));
+    }
+
     Router::new()
         .merge(swagger_router)
+        .nest("/api", app_routes.clone())
         .merge(app_routes)
+        .merge(ui)
 }

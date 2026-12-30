@@ -103,7 +103,7 @@ export function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <BrowserRouter>
+          <BrowserRouter basename="/dashboard">
             <Routes>
               {/* Public Routes */}
               <Route

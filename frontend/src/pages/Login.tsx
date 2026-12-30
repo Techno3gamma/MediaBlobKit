@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { isAxiosError } from 'axios'
 import { useAuth } from '@/context/AuthContext'
 import { useTheme } from '@/context/ThemeContext'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card'
@@ -21,8 +22,13 @@ export const Login: React.FC = () => {
     setLoading(true)
     try {
       await login(username, password)
-    } catch {
-      setError('Invalid credentials. Please verify your username and password.')
+    } catch (error) {
+      const invalidCredentials = isAxiosError(error)
+        && error.response?.status === 401
+        && error.config?.url === '/auth/login'
+      setError(invalidCredentials
+        ? 'Invalid credentials. Please verify your username and password.'
+        : 'Couldn’t sign in. Please try again.')
     } finally {
       setLoading(false)
     }
