@@ -52,11 +52,3 @@ codegen-units = 1     # Lower peak compiler RAM; slower release builds
 debug = false
 debug-assertions = false
 overflow-checks = false
-
-[[bin]]
-name = "reset_db"
-path = "utils/reset_db.rs"
-
-[[bin]]
-name = "recalc_storage"
-path = "utils/recalc_storage.rs"

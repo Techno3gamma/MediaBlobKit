@@ -324,10 +324,6 @@ pub fn create_routes(db: DatabaseConnection, broadcaster: Broadcaster) -> Router
         .route(
             "/dashboard/favicon.svg",
             get_service(ServeFile::new(public.join("favicon.svg"))),
-        )
-        .route(
-            "/dashboard/icons.svg",
-            get_service(ServeFile::new(public.join("icons.svg"))),
         );
 
     for path in [

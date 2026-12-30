@@ -47,8 +47,8 @@ fn derive_encryption_key(raw_secret: &str) -> [u8; 32] {
     key
 }
 
-fn get_cipher() -> Result<Aes256Gcm, AppError> {
-    let secret = get_config()
+fn get_configured_secret() -> Result<&'static str, AppError> {
+    get_config()
         .storage_encryption_key
         .as_deref()
         .ok_or_else(|| {
@@ -56,14 +56,27 @@ fn get_cipher() -> Result<Aes256Gcm, AppError> {
                 "STORAGE_ENCRYPTION_KEY environment variable is required for bucket credentials"
                     .to_string(),
             )
-        })?;
-    let key_bytes = derive_encryption_key(secret);
+        })
+}
+
+fn cipher_from_secret(secret: &str) -> Result<Aes256Gcm, AppError> {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::BadRequest(
+            "Encryption key must not be empty".to_string(),
+        ));
+    }
+    let key_bytes = derive_encryption_key(trimmed);
     Aes256Gcm::new_from_slice(&key_bytes)
         .map_err(|e| AppError::InternalServerError(format!("Failed to initialize cipher: {}", e)))
 }
 
-pub fn encrypt_credentials(creds: &BucketCredentials) -> Result<String, AppError> {
-    let cipher = get_cipher()?;
+/// Encrypt bucket credentials using an explicit secret string.
+pub fn encrypt_credentials_with_secret(
+    creds: &BucketCredentials,
+    secret: &str,
+) -> Result<String, AppError> {
+    let cipher = cipher_from_secret(secret)?;
     let plaintext = serde_json::to_vec(creds)
         .map_err(|e| AppError::InternalServerError(format!("Serialization error: {}", e)))?;
     let mut nonce_bytes = [0u8; 12];
@@ -79,8 +92,12 @@ pub fn encrypt_credentials(creds: &BucketCredentials) -> Result<String, AppError
     Ok(format!("v1:{}", general_purpose::STANDARD.encode(payload)))
 }
 
-pub fn decrypt_credentials(encrypted: &str) -> Result<BucketCredentials, AppError> {
-    let cipher = get_cipher()?;
+/// Decrypt bucket credentials using an explicit secret string.
+pub fn decrypt_credentials_with_secret(
+    encrypted: &str,
+    secret: &str,
+) -> Result<BucketCredentials, AppError> {
+    let cipher = cipher_from_secret(secret)?;
     let encoded = encrypted.strip_prefix("v1:").ok_or_else(|| {
         AppError::InternalServerError("Unsupported credential encryption version".to_string())
     })?;
@@ -102,6 +119,14 @@ pub fn decrypt_credentials(encrypted: &str) -> Result<BucketCredentials, AppErro
     serde_json::from_slice(&plaintext).map_err(|_| {
         AppError::InternalServerError("Invalid decrypted credential structure".to_string())
     })
+}
+
+pub fn encrypt_credentials(creds: &BucketCredentials) -> Result<String, AppError> {
+    encrypt_credentials_with_secret(creds, get_configured_secret()?)
+}
+
+pub fn decrypt_credentials(encrypted: &str) -> Result<BucketCredentials, AppError> {
+    decrypt_credentials_with_secret(encrypted, get_configured_secret()?)
 }
 
 fn signing_payload(file_id: Uuid, variant: Option<&str>, expires_at: i64, policy_version: i32) -> String {
@@ -159,5 +184,23 @@ mod tests {
         let k3 = derive_encryption_key(hex_key);
         assert_eq!(k3[0], 0x01);
         assert_eq!(k3[31], 0xef);
+    }
+
+    #[test]
+    fn credential_rotation_round_trip() {
+        let old_secret = "3fcf7f70a65a17d453880c28ccab57624e4d8329bc517d3c00c088520cad9cc3";
+        let new_secret = "new-passphrase-secret";
+        let creds = BucketCredentials {
+            access_key_id: "AKIA_TEST".to_string(),
+            secret_access_key: "SECRET_TEST".to_string(),
+        };
+        let encrypted_old = encrypt_credentials_with_secret(&creds, old_secret).unwrap();
+        assert!(decrypt_credentials_with_secret(&encrypted_old, new_secret).is_err());
+
+        let decrypted = decrypt_credentials_with_secret(&encrypted_old, old_secret).unwrap();
+        let encrypted_new = encrypt_credentials_with_secret(&decrypted, new_secret).unwrap();
+        let final_creds = decrypt_credentials_with_secret(&encrypted_new, new_secret).unwrap();
+        assert_eq!(final_creds.access_key_id, "AKIA_TEST");
+        assert_eq!(final_creds.secret_access_key, "SECRET_TEST");
     }
 }

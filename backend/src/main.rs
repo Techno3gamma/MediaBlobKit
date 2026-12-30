@@ -15,10 +15,13 @@ use argon2::{
     Argon2,
 };
 use clap::{Parser, Subcommand};
-use entities::user;
+use entities::{storage_bucket, user};
 use migration::{Migrator, MigratorTrait};
 use routes::create_routes;
-use sea_orm::{ActiveModelTrait, ColumnTrait, Database, EntityTrait, QueryFilter, Set};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, Database, EntityTrait, IntoActiveModel, QueryFilter, Set,
+    TransactionTrait,
+};
 use uuid::Uuid;
 
 #[derive(Parser)]
@@ -38,6 +41,12 @@ enum Commands {
     CreateSuperuser {
         #[arg(short, long)]
         username: String,
+    },
+    /// Re-encrypt all stored bucket credentials from an old key to the current STORAGE_ENCRYPTION_KEY
+    RotateEncryptionKey {
+        /// Previous STORAGE_ENCRYPTION_KEY used to decrypt existing bucket credentials
+        #[arg(long)]
+        old_key: String,
     },
 }
 
@@ -93,6 +102,81 @@ async fn main() {
                 Ok(_) => println!("Superuser '{}' created successfully", username),
                 Err(e) => eprintln!("Failed to create superuser: {}", e),
             }
+        }
+        Some(Commands::RotateEncryptionKey { old_key }) => {
+            if config.storage_encryption_key.is_none() {
+                eprintln!(
+                    "STORAGE_ENCRYPTION_KEY (or MBK_ENCRYPTION_KEY) must be set in the environment"
+                );
+                std::process::exit(1);
+            }
+
+            let txn = db
+                .begin()
+                .await
+                .expect("Failed to start database transaction");
+            let buckets = storage_bucket::Entity::find()
+                .all(&txn)
+                .await
+                .expect("Failed to query storage_buckets");
+
+            let mut rotated = 0usize;
+            let mut already_current = 0usize;
+            let now = chrono::Utc::now().naive_utc();
+
+            for bucket in buckets {
+                let creds = match utils::crypto::decrypt_credentials_with_secret(
+                    &bucket.encrypted_credentials,
+                    old_key,
+                ) {
+                    Ok(c) => c,
+                    Err(old_err) => {
+                        if utils::crypto::decrypt_credentials(&bucket.encrypted_credentials).is_ok()
+                        {
+                            already_current += 1;
+                            println!(
+                                "Bucket {} ({}): already decryptable with current STORAGE_ENCRYPTION_KEY, skipping",
+                                bucket.name, bucket.id
+                            );
+                            continue;
+                        }
+                        eprintln!(
+                            "Failed to decrypt bucket {} ({}) with --old-key: {}",
+                            bucket.name, bucket.id, old_err
+                        );
+                        std::process::exit(1);
+                    }
+                };
+
+                let new_encrypted = utils::crypto::encrypt_credentials(&creds)
+                    .expect("Failed to re-encrypt bucket credentials");
+                let new_version = bucket.encryption_key_version + 1;
+                let bucket_name = bucket.name.clone();
+                let bucket_id = bucket.id;
+
+                let mut active = bucket.into_active_model();
+                active.encrypted_credentials = Set(new_encrypted);
+                active.encryption_key_version = Set(new_version);
+                active.updated_at = Set(now);
+                active
+                    .update(&txn)
+                    .await
+                    .expect("Failed to update bucket credentials");
+
+                rotated += 1;
+                println!(
+                    "Bucket {} ({}): re-encrypted (encryption_key_version={})",
+                    bucket_name, bucket_id, new_version
+                );
+            }
+
+            txn.commit()
+                .await
+                .expect("Failed to commit encryption key rotation");
+            println!(
+                "Key rotation complete: {} rotated, {} already current",
+                rotated, already_current
+            );
         }
         None => {
             if config.auto_migrate {

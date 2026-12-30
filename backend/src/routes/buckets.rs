@@ -455,23 +455,32 @@ pub async fn update_bucket(
         .map(str::to_string)
         .unwrap_or_else(|| bucket.bucket_name.clone());
 
-    let creds_changed = payload.access_key_id.is_some() || payload.secret_access_key.is_some();
+    let ak_input = payload
+        .access_key_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let sk_input = payload
+        .secret_access_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let creds_changed = ak_input.is_some() || sk_input.is_some();
     let new_encrypted_creds = if creds_changed {
-        let existing = crate::utils::crypto::decrypt_credentials(&bucket.encrypted_credentials)?;
-        let ak = payload
-            .access_key_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or(existing.access_key_id);
-        let sk = payload
-            .secret_access_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .unwrap_or(existing.secret_access_key);
+        let (ak, sk) = match (ak_input, sk_input) {
+            (Some(ak), Some(sk)) => (ak, sk),
+            (ak_opt, sk_opt) => {
+                let existing =
+                    crate::utils::crypto::decrypt_credentials(&bucket.encrypted_credentials)?;
+                (
+                    ak_opt.unwrap_or(existing.access_key_id),
+                    sk_opt.unwrap_or(existing.secret_access_key),
+                )
+            }
+        };
 
         let test_client = S3Service::build_client(
             &ak,
